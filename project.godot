@@ -21,6 +21,14 @@ config/icon="res://icon.svg"
 window/size/viewport_width=1920
 window/size/viewport_height=1080
 
+[gdextension]
+
+gd_cubism=false
+
+[godot]
+
+stride_preload=true
+
 [physics]
 
 3d/physics_engine="Jolt Physics"
