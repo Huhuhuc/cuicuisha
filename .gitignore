@@ -1,0 +1,33 @@
+# Godot 4+ 引擎专用忽略
+.godot/
+/android/
+.import/
+export_presets.cfg
+
+# 模型设置
+model_setting.local.cfg
+
+# IDE 编辑器
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# 操作系统文件
+.DS_Store
+Thumbs.db
+
+# Godot 自动生成的导入文件
+*.import
+
+# 自动生成的翻译文件
+*.translation
+
+# Mono 构建产物
+.mono/
+mono_crash.*.json
+
+# 构建输出
+builds/
+export/
