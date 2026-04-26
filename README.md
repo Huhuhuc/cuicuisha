@@ -1,7 +1,6 @@
 # cuicuisha_project
 
 
-注意：addon中的live2d插件目前仅编译了macos arm端，在Windows端无法运行！
 ## 文件结构
 
 ```
@@ -22,7 +21,9 @@ cuicuisha_project/
 │       ├── gd_cubism.gdextension  # 插件扩展配置
 │       ├── bin/                   # 编译产物
 │       │   ├── libgd_cubism.macos.debug.framework/
-│       │   └── libgd_cubism.macos.release.framework/
+│       │   ├── libgd_cubism.macos.release.framework/
+│       │   ├── libgd_cubism.windows.debug.x86_64.dll
+│       │   └── libgd_cubism.windows.release.x86_64.dll
 │       └── res/
 │           └── shader/            # Cubism 渲染着色器
 │   
