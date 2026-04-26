@@ -1,13 +1,13 @@
 # cuicuisha_project
 
-
 ## 文件结构
 
 ```
 cuicuisha_project/
 ├── project.godot                  # Godot 项目配置
 ├── icon.svg                       # 项目图标
-├── model_setting.local.cfg        # 语言模型本地配置（需要自己配！）
+├── config/
+│   └── model_setting.local.cfg    # 语言模型本地配置（需要自己配！）
 ├── scene/
 │   └── Entry.tscn                 # 入口场景
 ├── script/

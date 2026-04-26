@@ -1,45 +1,36 @@
 class_name LLMConnect
-extends RefCounted
+extends Node
 
-## LLM 连接封装，暂时支持OpenAI api 兼容接口。
+## LLM 连接封装（全局单例），暂支持 OpenAI API 兼容接口。
 ##
-## 支持流式/非流式双模式、Function Calling 与并发请求管理。
-## 工具通过继承 [LLMTool] 注册，每次请求自动携带，对话历史由外部管理。
-##
-## 使用示例：
-## [codeblock]
-## var llm := LLMConnect.new(true)
-##
-## var tool := WeatherTool.new()
-## llm.register_tool(tool)
-##
-## var req := llm.start_chat(messages, _on_chunk, _on_complete, _on_error)
-## # 在 _process 中: llm.tick_all()
-## [/codeblock]
+## 作为 autoload 全局节点，自动驱动请求状态机。支持流式/非流式双模式、
+## Function Calling、有限并发与优先队列。
+## 工具由角色侧注册，每次请求由角色传入自己的工具列表。
 
 
-## API 基础地址，如 ["https://api.openai.com/v1"]。全局共享，所有实例共用同一配置。游戏开始时从配置文件加载。
+## API 基础地址。全局共享，游戏开始时从配置文件加载。
 static var base_url: String = ""
 
-## API 密钥。全局共享，所有实例共用同一配置。游戏开始时从配置文件加载。
+## API 密钥。全局共享，游戏开始时从配置文件加载。
 static var api_key: String = ""
 
-## 模型名称，如 ["glm-5"]。全局共享，所有实例共用同一配置，游戏开始时从配置文件加载。
+## 模型名称。全局共享，游戏开始时从配置文件加载。
 static var model: String = ""
+
+## 模型实际上下文硬限制（token 数）。作为最终安全网，游戏开始时从配置文件加载。
+static var max_model_context: int = 128000
+
+## 最大并发请求数。超出时按优先级排队，游戏开始时从配置文件加载。
+static var max_concurrent: int = 3
 
 ## 是否使用流式传输，默认 [true]。可随时切换，影响后续请求。
 var stream: bool = true
 
-## 历史消息处理函数，签名为 [(messages: Array) -> Array]。
-## 外部传入，用于截断、压缩或整理对话历史。
-## 若未设置，消息将原样发送。
-var history_processor: Callable
-
-## 已注册的工具列表，每次请求自动携带。
-var _tools: Array[LLMTool] = []
-
 ## 当前正在进行的请求列表。
 var _active_requests: Array[LLMRequest] = []
+
+## 按优先级降序排列的等待队列。
+var _pending_queue: Array[LLMRequest] = []
 
 ## 请求完成时触发。[param req] 为完成的请求对象。
 signal request_completed(req: LLMRequest)
@@ -48,57 +39,48 @@ signal request_completed(req: LLMRequest)
 signal request_error(req: LLMRequest, msg: String)
 
 
-## 新建一个 LLMConnect 实例。参数指定是否使用流式模式。
-
-func _init(_stream:bool = true) -> void:
-	self.stream = _stream
-
-
-## 注册一个工具定义，后续所有请求自动携带。
-## [param tool] 要注册的工具对象。
-func register_tool(tool: LLMTool) -> void:
-	_tools.append(tool)
+## 每帧驱动所有活跃请求的状态机。
+func _process(_delta: float) -> void:
+	tick_all()
 
 
-## 按名称移除已注册的工具。
-## [param func_name] 工具的 function name。
-func remove_tool(func_name: String) -> void:
-	for i: int in range(_tools.size() - 1, -1, -1):
-		if _tools[i].name == func_name:
-			_tools.remove_at(i)
-			break
-
-
-## 清除所有已注册的工具。
-func clear_tools() -> void:
-	_tools.clear()
-
-
-## 发起一次对话请求，返回 [LLMRequest] 对象供外部 [method tick_all] 驱动。
-## [param messages] OpenAI 格式的消息数组，由外部管理历史。
-## [param on_chunk] 流式模式下每个 delta 的回调，签名为 [(delta: Dictionary) -> void]。
-## [param on_complete] 最终完成回调，签名为 [(full_content: String, finish_reason: String) -> void]。
+## 发起一次对话请求。并发未满时直接执行，否则按优先级入队。
+## [param messages] OpenAI 格式的消息数组。
+## [param on_chunk] 流式 delta 回调，签名为 [(delta: Dictionary) -> void]。
+## [param on_complete] 完成回调，签名为 [(full_content: String, finish_reason: String, usage: Dictionary) -> void]。
 ## [param on_error] 错误回调，签名为 [(error_message: String) -> void]。
-## 返回可用于 [method tick_all] 的请求对象。
+## [param priority] 请求优先级，数值越大越优先，默认 0。
+## [param tools] 本次请求携带的工具列表，由角色传入。
+## 返回可用于取消/查询的请求对象。
 func start_chat(
 	messages: Array,
 	on_chunk: Callable,
 	on_complete: Callable,
 	on_error: Callable,
+	priority: int = 0,
+	tools: Array[LLMTool] = [],
 ) -> LLMRequest:
 
-	# 使用 history_processor 处理消息历史（如有设置），得到最终发送的消息数组。
-	var processed: Array = messages
-	if history_processor.is_valid():
-		processed = history_processor.call(messages)
+	# 硬限制校验：粗略估算 token 总量（每条消息按字数 × 系数）
+	var estimated_tokens: int = 0
+	for msg: Dictionary in messages:
+		var content_len: int = str(msg.get("content", "")).length()
+		estimated_tokens += int(content_len * 1.5) + 4
+	if estimated_tokens > max_model_context:
+		on_error.call("上下文超出模型硬限制 (%d > %d)，请压缩历史" % [estimated_tokens, max_model_context])
+		return null
 
 	var req: LLMRequest = LLMRequest.new()
-	req._init_request(self, processed, _tools.duplicate(), stream, on_chunk, on_complete, on_error)
-	_active_requests.append(req)
+	req._init_request(self, messages, tools, stream, on_chunk, on_complete, on_error, priority)
+
+	if _active_requests.size() < max_concurrent:
+		_active_requests.append(req)
+	else:
+		_enqueue(req)
 	return req
 
 
-## 驱动所有活跃请求前进一步。应在 [method Node._process] 中每帧调用。
+## 驱动所有活跃请求前进一步。
 func tick_all() -> void:
 	var to_remove: Array[LLMRequest] = []
 	for req: LLMRequest in _active_requests:
@@ -107,13 +89,17 @@ func tick_all() -> void:
 			to_remove.append(req)
 	for req: LLMRequest in to_remove:
 		_active_requests.erase(req)
+		_dequeue_next()
 
 
-## 取消所有活跃请求并清空列表。
+## 取消所有活跃请求并清空等待队列。
 func cancel_all() -> void:
 	for req: LLMRequest in _active_requests:
 		req.cancel()
 	_active_requests.clear()
+	for req: LLMRequest in _pending_queue:
+		req.cancel()
+	_pending_queue.clear()
 
 
 ## 返回当前活跃请求数量。
@@ -121,9 +107,37 @@ func get_active_count() -> int:
 	return _active_requests.size()
 
 
-## 请求完成后从活跃列表移除。
+## 返回当前排队请求数量。
+func get_pending_count() -> int:
+	return _pending_queue.size()
+
+
+## 按优先级降序插入等待队列。
+func _enqueue(req: LLMRequest) -> void:
+	var inserted: bool = false
+	for i: int in range(_pending_queue.size()):
+		if req._priority > _pending_queue[i]._priority:
+			_pending_queue.insert(i, req)
+			inserted = true
+			break
+	if not inserted:
+		_pending_queue.append(req)
+
+
+## 从等待队列取出最高优先级请求并启动。
+func _dequeue_next() -> void:
+	if _pending_queue.is_empty():
+		return
+	if _active_requests.size() >= max_concurrent:
+		return
+	var req: LLMRequest = _pending_queue.pop_front()
+	_active_requests.append(req)
+
+
+## 请求完成后从活跃列表移除并尝试出队。
 func _on_request_finished(req: LLMRequest) -> void:
 	_active_requests.erase(req)
+	_dequeue_next()
 
 
 ## LLM 返回的单个工具调用，由响应解析生成。
@@ -183,7 +197,6 @@ class LLMToolCall:
 		}
 
 
-
 ## 静态消息构造工具，用于生成符合 OpenAI 格式的消息字典。
 ##
 ## 所有方法均为静态，无需实例化。
@@ -218,7 +231,6 @@ class LLMMessage:
 		return {"role": "tool", "tool_call_id": tool_call_id, "content": content}
 
 
-
 ## 单次对话请求的生命周期管理。
 ##
 ## 内部持有独立的 [HTTPClient]，通过有限状态机管理连接、发送、解析全过程。
@@ -231,24 +243,20 @@ class LLMRequest:
 
 	## 请求状态枚举。
 	enum State {
-		## 初始空闲状态。
 		IDLE,
-		## 正在建立 TCP/TLS 连接。
 		CONNECTING,
-		## 连接已建立，正在发送 HTTP 请求。
 		REQUESTING,
-		## 请求已发送，正在读取响应。
 		READING,
-		## LLM 返回了 tool_calls，正在执行外部工具。
 		TOOL_CALLING,
-		## 请求成功完成。
 		COMPLETED,
-		## 请求发生错误。
 		ERROR,
 	}
 
 	## 当前状态。
 	var state: State = State.IDLE
+
+	## 请求优先级，数值越大越优先。
+	var _priority: int = 0
 
 	## 底层 HTTP 客户端实例。
 	var _http: HTTPClient = null
@@ -278,6 +286,8 @@ class LLMRequest:
 	var _on_error: Callable = Callable()
 	## 错误信息。
 	var _error_msg: String = ""
+	## API 返回的 token 用量。
+	var _usage: Dictionary = {}
 
 	## 缓存的请求路径。
 	var _req_path: String = ""
@@ -288,6 +298,14 @@ class LLMRequest:
 
 
 	## 初始化并发起 HTTP 连接。由 [LLMConnect.start_chat] 内部调用。
+	## [param llm_connect] 所属的 LLMConnect 单例。
+	## [param messages] OpenAI 格式消息数组。
+	## [param tools] 本次请求的工具列表。
+	## [param use_stream] 是否流式传输。
+	## [param on_chunk] 流式 delta 回调。
+	## [param on_complete] 完成回调。
+	## [param on_error] 错误回调。
+	## [param priority] 请求优先级。
 	func _init_request(
 		llm_connect: LLMConnect,
 		messages: Array,
@@ -296,12 +314,14 @@ class LLMRequest:
 		on_chunk: Callable,
 		on_complete: Callable,
 		on_error: Callable,
+		priority: int,
 	) -> void:
 		_connect = llm_connect
 		_on_chunk = on_chunk
 		_on_complete = on_complete
 		_on_error = on_error
 		_is_stream = use_stream
+		_priority = priority
 		_pending_messages = messages.duplicate(true)
 		_pending_tools = tools
 		_start_request()
@@ -315,6 +335,7 @@ class LLMRequest:
 		_full_content = ""
 		_finish_reason = ""
 		_tool_calls.clear()
+		_usage.clear()
 		state = State.CONNECTING
 
 		# 构建请求体
@@ -323,6 +344,9 @@ class LLMRequest:
 			"messages": _pending_messages,
 			"stream": _is_stream,
 		}
+		# 流式模式下请求 usage 数据
+		if _is_stream:
+			body_dict["stream_options"] = {"include_usage": true}
 		# 有工具时加入请求体
 		if _pending_tools.size() > 0:
 			var tools_arr: Array = []
@@ -445,6 +469,10 @@ class LLMRequest:
 				continue
 
 			var parsed: Dictionary = json.data
+			# 提取 usage（流式模式下在最后一个 chunk 中返回）
+			if parsed.has("usage") and parsed["usage"] != null:
+				_usage = parsed["usage"]
+
 			var choices: Array = parsed.get("choices", [])
 			if choices.is_empty():
 				continue
@@ -483,11 +511,9 @@ class LLMRequest:
 				if fn.has("name") and fn["name"] != "":
 					current.function_name += str(fn["name"])
 				if fn.has("arguments"):
-					# arguments 是增量拼接的字符串，先累积
 					var args_str: String = str(fn["arguments"])
 					var merged: Dictionary = {}
-					var combined: String = current.function_arguments.get("_raw", "") + args_str
-					# 暂存原始字符串，最终在 _finish_reading 中一次性解析
+					var combined: String = str(current.function_arguments.get("_raw", "")) + args_str
 					merged["_raw"] = combined
 					current.function_arguments = merged
 
@@ -495,7 +521,6 @@ class LLMRequest:
 	## 响应读取完毕后，解析最终结果并检查是否需要执行工具。
 	func _finish_reading() -> void:
 		if _is_stream:
-			# 流式模式下解析累积的 tool_call arguments
 			for tc: LLMToolCall in _tool_calls:
 				var raw: String = str(tc.function_arguments.get("_raw", ""))
 				if raw != "":
@@ -513,6 +538,10 @@ class LLMRequest:
 				return
 
 			var parsed: Dictionary = json.data
+			# 非流式模式下提取 usage
+			if parsed.has("usage") and parsed["usage"] != null:
+				_usage = parsed["usage"]
+
 			var choices: Array = parsed.get("choices", [])
 			if choices.is_empty():
 				_set_error("响应中无 choices")
@@ -544,7 +573,6 @@ class LLMRequest:
 
 	## 按 function_name 查找对应工具并执行，将结果追加到消息后重新发起请求。
 	func _execute_tool_calls() -> void:
-		# 追加 assistant 的 tool_calls 消息
 		var assistant_msg: Dictionary = {
 			"role": "assistant",
 			"tool_calls": [],
@@ -560,7 +588,6 @@ class LLMRequest:
 			})
 		_pending_messages.append(assistant_msg)
 
-		# 按 function_name 查找对应工具并执行
 		for tc: LLMToolCall in _tool_calls:
 			var result: String = ""
 			var tool: LLMTool = _find_tool(tc.function_name)
@@ -568,7 +595,6 @@ class LLMRequest:
 				result = tool.execute(tc.function_arguments)
 			_pending_messages.append(tc.to_result_message(result))
 
-		# 清空后重入
 		_tool_calls.clear()
 		_start_request()
 
@@ -587,7 +613,7 @@ class LLMRequest:
 	func _complete() -> void:
 		state = State.COMPLETED
 		if _on_complete.is_valid():
-			_on_complete.call(_full_content, _finish_reason)
+			_on_complete.call(_full_content, _finish_reason, _usage)
 		_connect._on_request_finished(self)
 		_connect.request_completed.emit(self)
 
@@ -611,7 +637,7 @@ class LLMRequest:
 
 
 	## 请求是否已终止（完成、错误或取消）。
-	func is_done() -> bool :
+	func is_done() -> bool:
 		return state == State.COMPLETED or state == State.ERROR
 
 
@@ -625,7 +651,12 @@ class LLMRequest:
 		return _error_msg
 
 
-	## 将 URL 解析为 [{host, port, tls, path}] 字典。
+	## 获取 API 返回的 token 用量字典。
+	func get_usage() -> Dictionary:
+		return _usage
+
+
+	## 将 URL 解析为 host/port/tls/path 字典。
 	static func _parse_url(url: String) -> Dictionary:
 		var result: Dictionary = {"host": "", "port": 443, "tls": false, "path": "/chat/completions"}
 		var remaining: String = url
@@ -639,13 +670,11 @@ class LLMRequest:
 			result["port"] = 80
 			remaining = remaining.substr(7)
 
-		# 分离 path
 		var slash_idx: int = remaining.find("/")
 		if slash_idx >= 0:
 			result["path"] = remaining.substr(slash_idx)
 			remaining = remaining.substr(0, slash_idx)
 
-		# 分离 port
 		var colon_idx: int = remaining.rfind(":")
 		if colon_idx >= 0:
 			result["host"] = remaining.substr(0, colon_idx)

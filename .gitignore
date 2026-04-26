@@ -5,7 +5,7 @@
 export_presets.cfg
 
 # 模型设置
-model_setting.local.cfg
+config/model_setting.local.cfg
 
 # IDE 编辑器
 .idea/
