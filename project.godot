@@ -27,7 +27,7 @@ window/size/viewport_height=1080
 
 [gdextension]
 
-gd_cubism=true
+gd_cubism=false
 
 [godot]
 

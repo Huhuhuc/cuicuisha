@@ -1,0 +1,11 @@
+[gd_scene format=3 uid="uid://cy5o8gh0v0yl6"]
+
+[ext_resource type="Script" uid="uid://b8n4osp6ohldc" path="res://script/vtuber/VtuberCharacter.gd" id="1_57t8n"]
+[ext_resource type="Texture2D" uid="uid://bf8cslwml3sju" path="res://A63E944C966609B8B41B9D4E0A10FDA8.jpg" id="2_vci4u"]
+
+[node name="Vtuber" type="Node2D" unique_id=2015654448]
+script = ExtResource("1_57t8n")
+
+[node name="kokomi" type="Sprite2D" parent="." unique_id=2145249486]
+texture = ExtResource("2_vci4u")
+centered = false

@@ -6,22 +6,14 @@ extends Node
 ## 作为 autoload 全局节点，自动驱动请求状态机。支持流式/非流式双模式、
 ## Function Calling、有限并发与优先队列。
 ## 工具由角色侧注册，每次请求由角色传入自己的工具列表。
+## 支持多 Provider 注册与多模型配置，请求时按需选用。
 
 
-## API 基础地址。全局共享，游戏开始时从配置文件加载。
-static var base_url: String = ""
-
-## API 密钥。全局共享，游戏开始时从配置文件加载。
-static var api_key: String = ""
-
-## 模型名称。全局共享，游戏开始时从配置文件加载。
-static var model: String = ""
-
-## 模型实际上下文硬限制（token 数）。作为最终安全网，游戏开始时从配置文件加载。
-static var max_model_context: int = 128000
+## Provider 管理器实例，负责所有 provider 的注册、查询与配置。
+var providers: ProviderManager = ProviderManager.new()
 
 ## 最大并发请求数。超出时按优先级排队，游戏开始时从配置文件加载。
-static var max_concurrent: int = 3
+var max_concurrent: int = 3
 
 ## 是否使用流式传输，默认 [true]。可随时切换，影响后续请求。
 var stream: bool = true
@@ -38,6 +30,24 @@ signal request_completed(req: LLMRequest)
 ## 请求出错时触发。[param req] 为出错的请求对象，[param msg] 为错误信息。
 signal request_error(req: LLMRequest, msg: String)
 
+## 配置加载完成标志，为 true 时表示 providers 已注册、可安全使用。
+var config_loaded: bool = false
+
+
+func _ready() -> void:
+	var ok: bool = providers.load_from_config(func(max_concurrent: int) -> void:
+		self.max_concurrent = max_concurrent
+	)
+	if ok:
+		config_loaded = true
+		print("[LLMConnect] 配置加载成功，max_concurrent: %d" % max_concurrent)
+	else:
+		push_error("[LLMConnect] 配置加载失败，LLM 功能不可用")
+
+
+# ============================================================
+#  请求管理
+# ============================================================
 
 ## 每帧驱动所有活跃请求的状态机。
 func _process(_delta: float) -> void:
@@ -51,6 +61,8 @@ func _process(_delta: float) -> void:
 ## [param on_error] 错误回调，签名为 [(error_message: String) -> void]。
 ## [param priority] 请求优先级，数值越大越优先，默认 0。
 ## [param tools] 本次请求携带的工具列表，由角色传入。
+## [param provider_name] 指定 provider 名称，空则使用全局默认。
+## [param model_name] 指定模型名称，空则使用该 provider 的默认模型。
 ## 返回可用于取消/查询的请求对象。
 func start_chat(
 	messages: Array,
@@ -59,19 +71,38 @@ func start_chat(
 	on_error: Callable,
 	priority: int = 0,
 	tools: Array[LLMTool] = [],
+	provider_name: String = "",
+	model_name: String = "",
 ) -> LLMRequest:
+	# 解析 provider：空则使用默认
+	var pname: String = provider_name
+	if pname == "":
+		pname = providers.get_default_provider()
+	var provider: ProviderManager.ProviderConfig = providers.get_provider(pname)
+	if provider == null:
+		on_error.call("Provider '%s' 未注册" % pname)
+		return null
+
+	# 解析 model：空则使用 provider 默认
+	var mname: String = model_name
+	if mname == "":
+		mname = provider.default_model
+	var mconfig: ProviderManager.ModelConfig = providers.get_model_config(pname, mname)
+	if mconfig == null:
+		on_error.call("模型 '%s' 在 Provider '%s' 中未找到" % [mname, pname])
+		return null
 
 	# 硬限制校验：粗略估算 token 总量（每条消息按字数 × 系数）
 	var estimated_tokens: int = 0
 	for msg: Dictionary in messages:
 		var content_len: int = str(msg.get("content", "")).length()
 		estimated_tokens += int(content_len * 1.5) + 4
-	if estimated_tokens > max_model_context:
-		on_error.call("上下文超出模型硬限制 (%d > %d)，请压缩历史" % [estimated_tokens, max_model_context])
+	if estimated_tokens > mconfig.max_context:
+		on_error.call("上下文超出模型硬限制 (%d > %d)，请压缩历史" % [estimated_tokens, mconfig.max_context])
 		return null
 
 	var req: LLMRequest = LLMRequest.new()
-	req._init_request(self, messages, tools, stream, on_chunk, on_complete, on_error, priority)
+	req._init_request(self, messages, tools, stream, on_chunk, on_complete, on_error, priority, provider, mname)
 
 	if _active_requests.size() < max_concurrent:
 		_active_requests.append(req)
@@ -140,6 +171,10 @@ func _on_request_finished(req: LLMRequest) -> void:
 	_dequeue_next()
 
 
+# ============================================================
+#  内部类：LLMToolCall
+# ============================================================
+
 ## LLM 返回的单个工具调用，由响应解析生成。
 ##
 ## 包含调用 ID、函数名和解析后的参数字典。
@@ -197,6 +232,10 @@ class LLMToolCall:
 		}
 
 
+# ============================================================
+#  内部类：LLMMessage（静态消息构造工具）
+# ============================================================
+
 ## 静态消息构造工具，用于生成符合 OpenAI 格式的消息字典。
 ##
 ## 所有方法均为静态，无需实例化。
@@ -231,6 +270,10 @@ class LLMMessage:
 		return {"role": "tool", "tool_call_id": tool_call_id, "content": content}
 
 
+# ============================================================
+#  内部类：LLMRequest（单次请求生命周期）
+# ============================================================
+
 ## 单次对话请求的生命周期管理。
 ##
 ## 内部持有独立的 [HTTPClient]，通过有限状态机管理连接、发送、解析全过程。
@@ -262,6 +305,10 @@ class LLMRequest:
 	var _http: HTTPClient = null
 	## 所属的 LLMConnect 实例引用。
 	var _connect: LLMConnect = null
+	## 本次请求使用的 Provider 配置。
+	var _provider: ProviderManager.ProviderConfig = null
+	## 本次请求使用的模型名称。
+	var _model: String = ""
 	## 非流式模式下累积的原始响应体。
 	var _response_body: PackedByteArray = []
 	## 流式模式下未处理完的 SSE 缓冲文本。
@@ -306,6 +353,8 @@ class LLMRequest:
 	## [param on_complete] 完成回调。
 	## [param on_error] 错误回调。
 	## [param priority] 请求优先级。
+	## [param provider] 本次请求使用的 Provider 配置。
+	## [param model_name] 本次请求使用的模型名称。
 	func _init_request(
 		llm_connect: LLMConnect,
 		messages: Array,
@@ -315,8 +364,12 @@ class LLMRequest:
 		on_complete: Callable,
 		on_error: Callable,
 		priority: int,
+		provider: ProviderManager.ProviderConfig,
+		model_name: String,
 	) -> void:
 		_connect = llm_connect
+		_provider = provider
+		_model = model_name
 		_on_chunk = on_chunk
 		_on_complete = on_complete
 		_on_error = on_error
@@ -340,7 +393,7 @@ class LLMRequest:
 
 		# 构建请求体
 		var body_dict: Dictionary = {
-			"model": _connect.model,
+			"model": _model,
 			"messages": _pending_messages,
 			"stream": _is_stream,
 		}
@@ -357,8 +410,8 @@ class LLMRequest:
 
 		var body_json: String = JSON.stringify(body_dict)
 
-		# 解析目标地址
-		var url: String = _connect.base_url
+		# 解析目标地址（从 provider 配置获取）
+		var url: String = _provider.base_url
 		if url.ends_with("/"):
 			url = url.substr(0, url.length() - 1)
 		if not url.ends_with("/chat/completions"):
@@ -368,7 +421,7 @@ class LLMRequest:
 		_req_path = parsed["path"]
 		_req_headers = PackedStringArray([
 			"Content-Type: application/json",
-			"Authorization: Bearer " + _connect.api_key,
+			"Authorization: Bearer " + _provider.api_key,
 		])
 		_req_body = body_json
 

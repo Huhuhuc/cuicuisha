@@ -4,7 +4,8 @@
 .import/
 export_presets.cfg
 
-# 模型设置
+# 模型密钥（公开配置 model_setting.cfg 需要上 git）
+config/model_secrets.local.cfg
 config/model_setting.local.cfg
 
 # IDE 编辑器
