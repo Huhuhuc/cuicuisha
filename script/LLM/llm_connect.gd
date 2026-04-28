@@ -1,12 +1,11 @@
-class_name LLMConnect
-extends Node
-
 ## LLM 连接封装（全局单例），暂支持 OpenAI API 兼容接口。
 ##
 ## 作为 autoload 全局节点，自动驱动请求状态机。支持流式/非流式双模式、
 ## Function Calling、有限并发与优先队列。
 ## 工具由角色侧注册，每次请求由角色传入自己的工具列表。
 ## 支持多 Provider 注册与多模型配置，请求时按需选用。
+class_name LLMConnect
+extends Node
 
 
 ## Provider 管理器实例，负责所有 provider 的注册、查询与配置。
@@ -35,8 +34,8 @@ var config_loaded: bool = false
 
 
 func _ready() -> void:
-	var ok: bool = providers.load_from_config(func(max_concurrent: int) -> void:
-		self.max_concurrent = max_concurrent
+	var ok: bool = providers.load_from_config(func(concurrent_limit: int) -> void:
+		self.max_concurrent = concurrent_limit
 	)
 	if ok:
 		config_loaded = true
@@ -169,105 +168,6 @@ func _dequeue_next() -> void:
 func _on_request_finished(req: LLMRequest) -> void:
 	_active_requests.erase(req)
 	_dequeue_next()
-
-
-# ============================================================
-#  内部类：LLMToolCall
-# ============================================================
-
-## LLM 返回的单个工具调用，由响应解析生成。
-##
-## 包含调用 ID、函数名和解析后的参数字典。
-## 执行完成后通过 [method to_result_message] 生成 OpenAI 格式的工具结果消息。
-class LLMToolCall:
-	extends RefCounted
-
-	## 调用唯一标识，用于关联工具结果。
-	var id: String = ""
-
-	## 工具类型，当前固定为 [function]。
-	var type: String = "function"
-
-	## 被调用的函数名称。
-	var function_name: String = ""
-
-	## 解析后的函数参数。
-	var function_arguments: Dictionary = {}
-
-	## 从 OpenAI 响应中的 [tool_calls] 项构造实例。
-	## [param d] 原始字典，包含 [id]、[type]、[function] 字段。
-	static func from_dict(d: Dictionary) -> LLMToolCall:
-		var tc: LLMToolCall = LLMToolCall.new()
-		tc.id = str(d.get("id", ""))
-		tc.type = str(d.get("type", "function"))
-		var fn: Dictionary = d.get("function", {})
-		tc.function_name = str(fn.get("name", ""))
-		var args_str: String = str(fn.get("arguments", "{}"))
-		var json: JSON = JSON.new()
-		if json.parse(args_str) == OK:
-			tc.function_arguments = json.data
-		return tc
-
-	## 生成 assistant 角色带 [tool_calls] 的消息，用于追加到历史。
-	func to_assistant_message() -> Dictionary:
-		return {
-			"role": "assistant",
-			"tool_calls": [{
-				"id": id,
-				"type": type,
-				"function": {
-					"name": function_name,
-					"arguments": JSON.stringify(function_arguments),
-				}
-			}]
-		}
-
-	## 生成 [tool] 角色的结果消息。
-	## [param content] 工具执行结果文本。
-	func to_result_message(content: String) -> Dictionary:
-		return {
-			"role": "tool",
-			"tool_call_id": id,
-			"content": content,
-		}
-
-
-# ============================================================
-#  内部类：LLMMessage（静态消息构造工具）
-# ============================================================
-
-## 静态消息构造工具，用于生成符合 OpenAI 格式的消息字典。
-##
-## 所有方法均为静态，无需实例化。
-## [codeblock]
-## var msgs: Array = [
-##     LLMConnect.LLMMessage.system("你是一个助手"),
-##     LLMConnect.LLMMessage.user("你好"),
-## ]
-## [/codeblock]
-class LLMMessage:
-	extends RefCounted
-
-	## system 消息。
-	## [param content] 系统指令文本。
-	static func system(content: String) -> Dictionary:
-		return {"role": "system", "content": content}
-
-	## user 消息。
-	## [param content] 用户输入文本。
-	static func user(content: String) -> Dictionary:
-		return {"role": "user", "content": content}
-
-	## assistant 消息。
-	## [param content] 助手回复文本。
-	static func assistant(content: String) -> Dictionary:
-		return {"role": "assistant", "content": content}
-
-	## 构造 tool 角色的结果消息。
-	## [param tool_call_id] 对应的工具调用 ID。
-	## [param content] 工具执行结果。
-	static func tool_result(tool_call_id: String, content: String) -> Dictionary:
-		return {"role": "tool", "tool_call_id": tool_call_id, "content": content}
 
 
 # ============================================================
@@ -425,8 +325,11 @@ class LLMRequest:
 		])
 		_req_body = body_json
 
-		# 发起连接
-		var err: int = _http.connect_to_host(parsed["host"], parsed["port"], parsed["tls"])
+		# 发起连接（Godot 4.6+ 第三个参数为 TLSOptions）
+		var tls_opts: TLSOptions = null
+		if parsed["tls"]:
+			tls_opts = TLSOptions.client()
+		var err: int = _http.connect_to_host(parsed["host"], parsed["port"], tls_opts)
 		if err != OK:
 			_set_error("连接失败: " + error_string(err))
 
@@ -531,7 +434,7 @@ class LLMRequest:
 				continue
 
 			var delta: Dictionary = choices[0].get("delta", {})
-			var reason: String = choices[0].get("finish_reason", "")
+			var reason: String = str(choices[0].get("finish_reason", ""))
 			if reason != "" and reason != "null":
 				_finish_reason = reason
 

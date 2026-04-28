@@ -3,9 +3,32 @@
 [ext_resource type="Script" uid="uid://b8n4osp6ohldc" path="res://script/vtuber/VtuberCharacter.gd" id="1_57t8n"]
 [ext_resource type="Texture2D" uid="uid://bf8cslwml3sju" path="res://A63E944C966609B8B41B9D4E0A10FDA8.jpg" id="2_vci4u"]
 
-[node name="Vtuber" type="Node2D" unique_id=2015654448]
+[node name="Vtuber" type="Node2D" unique_id=2015654448 node_paths=PackedStringArray("label")]
 script = ExtResource("1_57t8n")
+label = NodePath("Label")
+current_provider = "DeepSeek"
+current_model = "deepseek-v4-flash"
 
 [node name="kokomi" type="Sprite2D" parent="." unique_id=2145249486]
 texture = ExtResource("2_vci4u")
 centered = false
+
+[node name="LineEdit" type="LineEdit" parent="." unique_id=1444648874]
+offset_left = 7.0
+offset_top = 310.0
+offset_right = 302.0
+offset_bottom = 352.0
+placeholder_text = "在此输入文字"
+expand_to_text_length = true
+caret_blink = true
+
+[node name="Label" type="Label" parent="." unique_id=378291095]
+offset_left = 328.0
+offset_top = 36.0
+offset_right = 626.0
+offset_bottom = 289.0
+text = "等待响应...."
+autowrap_mode = 3
+
+[connection signal="chunk_received" from="." to="." method="_on_chunk_received"]
+[connection signal="text_submitted" from="LineEdit" to="." method="_on_line_edit_text_submitted"]

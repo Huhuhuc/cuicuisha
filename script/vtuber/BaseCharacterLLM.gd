@@ -3,40 +3,27 @@
 ##
 ## 子类包括：
 ## 1. 玩家养成的 vtuber 角色（情感模块、可升级记忆系统）
-## 2. 观众 NPC（给 vtuber 打分） 
+## 2. 观众 NPC（给 vtuber 打分）
 
+@tool
 @abstract class_name BaseAICharacter
 extends Node2D
 
-## 一次对话的消息，包含角色、内容和 token 用量。
-class Message:
-	## 消息角色（system / user / assistant / tool）。
-	var role: String 
-	## 消息内容。
-	var content: String
-	## 该条消息的 token 数，由 API usage 填充。
-	var token_count: int
 
 
-	func _init(p_role: String, p_content: String, p_token: int = 0) -> void:
-		role = p_role
-		content = p_content
-		token_count = p_token
-
-
-	## 转换为 OpenAI 格式字典，用于发送请求。
-	func to_openai_dict() -> Dictionary:
-		return { "role": role, "content": content }
-
-
+@export_category("LLM Settings")
 ## 系统提示词，子类在 _ready 前赋值。
-var system_prompt: String = ""
+var system_prompt: String;
 
 ## 软限制：触发上下文压缩的阈值（token 数）。玩家可调。
-var max_context_length: int = 128000
+@export var max_context_length: int = 128000
+
 
 ## 对话历史，角色全权持有。
-var history: Array[Message] = []
+var history: Array[LLMMessage] = []
+
+## 对话历史，储存String，供编辑器导出使用
+@export var history_str: Array[String] = []
 
 ## 上一次 API 返回的 prompt_tokens，用于判断是否需要压缩。
 var last_prompt_tokens: int = 0
@@ -50,11 +37,9 @@ var _current_request: LLMConnect.LLMRequest = null
 ## LLMConnect autoload 单例引用，在 _ready 中从场景树获取。
 var _llm: LLMConnect = null
 
-## 当前使用的 provider 名称。
-var current_provider: String = ""
-
-## 当前使用的 model 名称。
-var current_model: String = ""
+## provider/model 的实际存储，通过 _get/_set 暴露为下拉框属性。
+var _provider: String = ""
+var _model: String = ""
 
 ## 流式 delta 到达时触发，供 UI 刷新显示。[param delta] 为增量文本。
 signal chunk_received(delta: String)
@@ -68,12 +53,16 @@ signal response_error(msg: String)
 
 ## 获取 autoload 单例并初始化对话历史，设置默认 provider/model。
 func _ready() -> void:
+	# 编辑器模式不执行运行时逻辑
+	if Engine.is_editor_hint():
+		return
 	_llm = get_node("/root/LLM")
-	history.append(Message.new("system", system_prompt))
+	history.append(LLMMessage.new("system", system_prompt))
+	history_str.append(history[-1]._to_string())
 	# 使用全局默认 provider 及其默认模型
-	current_provider = _llm.providers.get_default_provider()
-	if current_provider != "":
-		current_model = _llm.providers.get_default_model(current_provider)
+	_provider = _llm.providers.get_default_provider()
+	if _provider != "":
+		_model = _llm.providers.get_default_model(_provider)
 
 
 ## 切换当前角色使用的 provider 和模型。
@@ -86,17 +75,17 @@ func switch_provider(provider_name: String, model_name: String = "") -> bool:
 		push_error("Provider '%s' 未注册，切换失败" % provider_name)
 		return false
 
-	current_provider = provider_name
+	_provider = provider_name
 	if model_name != "":
 		var mconfig: ProviderManager.ModelConfig = _llm.providers.get_model_config(provider_name, model_name)
 		if mconfig == null:
 			push_error("模型 '%s' 在 Provider '%s' 中未找到" % [model_name, provider_name])
 			return false
-		current_model = model_name
+		_model = model_name
 		max_context_length = mconfig.max_context
 	else:
-		current_model = provider.default_model
-		var mconfig: ProviderManager.ModelConfig = _llm.providers.get_model_config(provider_name, current_model)
+		_model = provider.default_model
+		var mconfig: ProviderManager.ModelConfig = _llm.providers.get_model_config(provider_name, _model)
 		if mconfig != null:
 			max_context_length = mconfig.max_context
 
@@ -106,7 +95,7 @@ func switch_provider(provider_name: String, model_name: String = "") -> bool:
 ## 注册一个工具，后续请求自动携带。
 ## [param tool] 要注册的工具对象。
 func register_tool(tool: LLMTool) -> void:
-	_tools.append(tool)
+	_tools.append(tool )
 
 
 ## 按名称移除已注册的工具。
@@ -128,16 +117,16 @@ func send_message(content: String, priority: int = 0) -> void:
 	_current_request = null
 
 	# 追加用户消息
-	history.append(Message.new("user", content))
+	history.append(LLMMessage.new("user", content))
 
 	# 基于实际 token 数据压缩历史
 	compress_history()
 
 	# 转换为 OpenAI 格式并发送
 	var dicts: Array = []
-	for msg: Message in history:
+	for msg: LLMMessage in history:
 		dicts.append(msg.to_openai_dict())
-	_current_request = _llm.start_chat(dicts, _on_chunk, _on_complete, _on_error, priority, _tools, current_provider, current_model)
+	_current_request = _llm.start_chat(dicts, _on_chunk, _on_complete, _on_error, priority, _tools, _provider, _model)
 
 
 ## 默认的流式 delta 回调，提取 content 并 emit 信号。
@@ -148,9 +137,15 @@ func _on_chunk(delta: Dictionary) -> void:
 
 ## 默认的完成回调，追加 assistant 消息到历史并记录实际 token 用量。
 func _on_complete(full_text: String, _finish_reason: String, usage: Dictionary) -> void:
-	var comp_tokens: int = int(usage.get("completion_tokens", 0))
-	history.append(Message.new("assistant", full_text, comp_tokens))
+	# 获取当次对话的 token 用量，加入历史
+	var completion_tokens := int(usage.get("completion_tokens", 0))
+	history.append(LLMMessage.new("assistant", full_text, completion_tokens))
+	history_str.append(history[-1]._to_string())
+
+	# 获取上次对话完的 prompt_tokens 用量，供下次对话压缩历史时参考
 	last_prompt_tokens = int(usage.get("prompt_tokens", 0))
+
+	# 清空当前请求引用并 emit 完成信号
 	_current_request = null
 	response_completed.emit(full_text)
 
@@ -167,18 +162,114 @@ func _on_error(msg: String) -> void:
 func compress_history() -> void:
 	# 获取当前 model 的硬限制
 	var model_max: int = max_context_length
-	if current_provider != "" and current_model != "":
-		var mconfig: ProviderManager.ModelConfig = _llm.providers.get_model_config(current_provider, current_model)
-		if mconfig != null:
-			model_max = mconfig.max_context
 
+	# 如果 provider/model 已选且有效，使用其 max_context 作为硬限制
+	if _provider and _model:
+		var modelconfig: ProviderManager.ModelConfig = _llm.providers.get_model_config(_provider, _model)
+		if modelconfig != null:
+			model_max = modelconfig.max_context
+		else:
+			push_warning("当前 provider '%s' 和模型 '%s' 无法获取配置，使用角色软限制作为硬限制" % [_provider, _model])
+
+	# 以角色软限制和模型硬限制中较小值为准进行压缩
 	var effective_limit: int = mini(max_context_length, model_max)
+
 	# 模型硬限制比角色软限制更严格时警告
 	if model_max < max_context_length:
 		push_warning("角色 %s 软限制 (%d) 超出模型硬限制 (%d)，以模型硬限制为准" % [name, max_context_length, model_max])
 	if last_prompt_tokens <= effective_limit:
 		return
+		
 	# FIFO：从 index 1 开始删除（保留 index 0 的 system_prompt）
 	while history.size() > 1 and last_prompt_tokens > effective_limit:
 		history.remove_at(1)
+		history_str.remove_at(1)
 		last_prompt_tokens = max(0, last_prompt_tokens - 100)
+
+
+# ============================================================
+#  编辑器动态下拉框（编辑器工具函数，游戏运行中不使用）
+#
+#  设计说明：
+#  不使用 @export_enum（编译期常量）或 _validate_property()（@abstract 类不生效），
+#  而采用 _get_property_list() + _set() / _get() 方案。
+#
+#  原理：
+#  1. _get_property_list() 向 Inspector 注册虚拟属性，类型 TYPE_STRING + PROPERTY_HINT_ENUM，
+#     hint_string 为逗号分隔的选项列表，Inspector 会渲染为下拉框。
+#  2. _set() / _get() 负责读写，实际存储在 _provider / _model 中。
+#     不能用同名成员变量（如 var current_provider），否则成员变量会屏蔽虚拟属性。
+#  3. 切换 provider 时调用 notify_property_list_changed() 触发属性列表刷新，
+#     _get_property_list() 重新执行，model 下拉框的选项随之更新。
+#  4. 选项来源为 model_setting.cfg，编辑器每次刷新实时读取，改配置无需改代码。
+#
+#  前提：基类和子类均需 @tool，否则编辑器不会执行这些虚拟方法。
+# ============================================================
+
+## 向 Inspector 注册 current_provider / current_model 为下拉框虚拟属性。
+## 选项列表从 model_setting.cfg 动态读取。
+func _get_property_list() -> Array[Dictionary]:
+	var props: Array[Dictionary] = []
+	var providers: PackedStringArray = _get_config_providers()
+	props.append({
+		"name": "current_provider",
+		"type": TYPE_STRING,
+		"hint": PROPERTY_HINT_ENUM,
+		"hint_string": ",".join(providers),
+		"usage": PROPERTY_USAGE_DEFAULT
+	})
+	var models: PackedStringArray = _get_config_models(_provider)
+	props.append({
+		"name": "current_model",
+		"type": TYPE_STRING,
+		"hint": PROPERTY_HINT_ENUM,
+		"hint_string": ",".join(models),
+		"usage": PROPERTY_USAGE_DEFAULT
+	})
+	return props
+
+
+## 虚拟属性写入回调。provider 变更时自动重置 model 并刷新属性列表。
+func _set(property: StringName, value: Variant) -> bool:
+	if property == "current_provider":
+		_provider = str(value)
+		if Engine.is_editor_hint():
+			# 切换 provider 后将 model 重置为新 provider 下的第一个可用模型
+			var models := _get_config_models(_provider)
+			_model = "" if models.is_empty() else models[0]
+			notify_property_list_changed()
+		return true
+	if property == "current_model":
+		_model = str(value)
+		return true
+	return false
+
+
+## 虚拟属性读取回调。
+func _get(property: StringName) -> Variant:
+	if property == "current_provider":
+		return _provider
+	if property == "current_model":
+		return _model
+	return null
+
+
+## 通过静态解析获取所有 provider 名称列表。
+func _get_config_providers() -> PackedStringArray:
+	var parsed := ProviderManager.parse_config()
+	var result: PackedStringArray = []
+	for pname in parsed.get("providers", {}):
+		result.append(pname)
+	return result
+
+
+## 通过静态解析获取指定 provider 下所有模型名称。
+## [param provider_name] provider 名称。
+func _get_config_models(provider_name: String) -> PackedStringArray:
+	if provider_name == "":
+		return []
+	var parsed := ProviderManager.parse_config()
+	var result: PackedStringArray = []
+	for mname in parsed.get("models", {}).get(provider_name, {}):
+		result.append(mname)
+	return result

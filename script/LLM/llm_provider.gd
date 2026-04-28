@@ -152,52 +152,93 @@ const PUBLIC_CFG: String = "res://config/model_setting.cfg"
 const SECRETS_CFG: String = "res://config/model_secrets.local.cfg"
 
 
-## 从配置文件加载所有 provider 和模型，并合并密钥。
-## [param on_settings_loaded] 回调，签名为 [(max_concurrent: int) -> void]，用于将全局设置回传给调用者。
-## 返回是否成功加载。
-func load_from_config(on_settings_loaded: Callable = Callable()) -> bool:
+## 解析公开配置文件，返回结构化数据，无副作用。
+## [param path] 配置文件路径，默认 PUBLIC_CFG。
+## 返回包含以下键的 Dictionary：default_provider、max_concurrent、
+## providers（{name: {"base_url", "default_model"}}）、
+## models（{pname: {mname: {"performance_level", "max_context"}}}）。
+## 加载失败返回空 Dictionary。
+static func parse_config(path: String = "") -> Dictionary:
+	if path == "":
+		path = PUBLIC_CFG
 	var config: ConfigFile = ConfigFile.new()
+	if config.load(path) != OK:
+		return {}
 
-	# 加载公开配置
-	if config.load(PUBLIC_CFG) != OK:
-		printerr("加载配置文件 %s 失败，请检查文件是否存在。" % PUBLIC_CFG)
-		return false
+	var result: Dictionary = {}
+	result["default_provider"] = config.get_value("settings", "default_provider", "")
+	result["max_concurrent"] = config.get_value("settings", "max_concurrent", 3)
 
-	# 读取全局设置
-	var default_provider: String = config.get_value("settings", "default_provider", "")
-	var max_concurrent: int = config.get_value("settings", "max_concurrent", 3)
-	if on_settings_loaded.is_valid():
-		on_settings_loaded.call(max_concurrent)
-
-	# 第一遍：注册所有 [provider.*] section
+	# 收集所有 [provider.*] 段
+	var providers: Dictionary = {}
 	for sec: String in config.get_sections():
 		if sec.begins_with("provider."):
 			var pname: String = sec.substr("provider.".length())
-			var pcfg: ProviderConfig = ProviderConfig.new()
-			pcfg.name = pname
-			pcfg.base_url = config.get_value(sec, "base_url", "")
-			pcfg.default_model = config.get_value(sec, "default_model", "")
-			register_provider(pcfg)
+			providers[pname] = {
+				"base_url": config.get_value(sec, "base_url", ""),
+				"default_model": config.get_value(sec, "default_model", ""),
+			}
+	result["providers"] = providers
 
-	# 第二遍：注册所有 [provider_name.model_name] section 为 ModelConfig
+	# 收集所有 [pname.mname] 段
+	var models: Dictionary = {}
 	for sec: String in config.get_sections():
 		if sec == "settings" or sec.begins_with("provider."):
 			continue
-		# sec 格式: "deepseek.deepseek-v4-flash" 或 "openrouter.nvidia/nemotron-3-super"
 		var dot_idx: int = sec.find(".")
 		if dot_idx == -1:
 			continue
 		var pname: String = sec.substr(0, dot_idx)
 		var mname: String = sec.substr(dot_idx + 1)
+		if not models.has(pname):
+			models[pname] = {}
+		models[pname][mname] = {
+			"performance_level": config.get_value(sec, "performance_level", 1),
+			"max_context": config.get_value(sec, "max_context", 128000),
+		}
+	result["models"] = models
+	return result
+
+
+## 从配置文件加载所有 provider 和模型，并合并密钥。
+## [param on_settings_loaded] 回调，签名为 [(max_concurrent: int) -> void]，用于将全局设置回传给调用者。
+## 返回是否成功加载。
+func load_from_config(on_settings_loaded: Callable = Callable()) -> bool:
+	var parsed: Dictionary = ProviderManager.parse_config(PUBLIC_CFG)
+	if parsed.is_empty():
+		printerr("加载配置文件 %s 失败，请检查文件是否存在。" % PUBLIC_CFG)
+		return false
+
+	# 回传全局设置
+	var default_provider: String = parsed.get("default_provider", "")
+	var max_concurrent: int = parsed.get("max_concurrent", 3)
+	if on_settings_loaded.is_valid():
+		on_settings_loaded.call(max_concurrent)
+
+	# 注册 provider
+	var parsed_providers: Dictionary = parsed.get("providers", {})
+	for pname: String in parsed_providers:
+		var pdata: Dictionary = parsed_providers[pname]
+		var pcfg: ProviderConfig = ProviderConfig.new()
+		pcfg.name = pname
+		pcfg.base_url = pdata.get("base_url", "")
+		pcfg.default_model = pdata.get("default_model", "")
+		register_provider(pcfg)
+
+	# 注册 model
+	var parsed_models: Dictionary = parsed.get("models", {})
+	for pname: String in parsed_models:
 		var pcfg: ProviderConfig = get_provider(pname)
 		if pcfg == null:
-			push_warning("模型 section [%s] 引用了未注册的 provider '%s'，跳过" % [sec, pname])
+			push_warning("模型数据引用了未注册的 provider '%s'" % pname)
 			continue
-		var mcfg: ModelConfig = ModelConfig.new()
-		mcfg.name = mname
-		mcfg.performance_level = config.get_value(sec, "performance_level", 1)
-		mcfg.max_context = config.get_value(sec, "max_context", 128000)
-		pcfg.models[mname] = mcfg
+		for mname: String in parsed_models[pname]:
+			var mdata: Dictionary = parsed_models[pname][mname]
+			var mcfg: ModelConfig = ModelConfig.new()
+			mcfg.name = mname
+			mcfg.performance_level = mdata.get("performance_level", 1)
+			mcfg.max_context = mdata.get("max_context", 128000)
+			pcfg.models[mname] = mcfg
 
 	# 加载密钥文件，合并 api_key
 	var secrets: ConfigFile = ConfigFile.new()
@@ -217,13 +258,11 @@ func load_from_config(on_settings_loaded: Callable = Callable()) -> bool:
 	if default_provider != "":
 		set_default_provider(default_provider)
 
-	# 校验：无 provider
+	# 校验
 	var provider_names: PackedStringArray = list_providers()
 	if provider_names.is_empty():
 		printerr("未注册任何 provider，请检查 %s 配置。" % PUBLIC_CFG)
 		return false
-
-	# 校验：缺 api_key 的 provider
 	for pname: String in provider_names:
 		var pcfg: ProviderConfig = get_provider(pname)
 		if pcfg.api_key == "":
