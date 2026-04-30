@@ -26,6 +26,10 @@ cuicuisha_project/
 │       │   └── libgd_cubism.windows.release.x86_64.dll
 │       └── res/
 │           └── shader/            # Cubism 渲染着色器
+├── third_party/
+│   └── gd_cubism/  <------gd_cubism 源码仓库（git submodule）
+│                          仅作源码参考，不参与项目实际运行
+│                          Godot 已通过 .gdignore 跳过此目录
 │   
 └── .godot/                        # Godot 编辑器缓存（已忽略）
 ```
