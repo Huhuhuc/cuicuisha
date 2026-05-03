@@ -10,6 +10,10 @@ var config_path: String = "res://config/vtuber_config.cfg"
 
 @export var label: Label
 
+
+## Live2D 表现阶段完成后触发，供父级 UI 更新最终字幕。
+signal presentation_completed(full_text: String)
+
 ## Live2D 控制器实例，无模型节点时为 null。
 var _live2d_controller: Live2DController = null
 
@@ -30,20 +34,30 @@ func _ready() -> void:
 	_live2d_controller = get_node_or_null("GDCubismUserModel/Live2dController")
 
 
-func _on_line_edit_text_submitted(new_text: String) -> void:
-	print("玩家输入: %s" % new_text)
+## 从外部 UI 提交用户或弹幕文本。
+func submit_chat_message(new_text: String, priority: int = 0) -> void:
+	if debug_log:
+		print("输入: %s" % new_text)
 	_response_buffer = ""
-	label.text = "响应中...."
-	send_message(new_text)
+	if label != null:
+		label.text = "响应中...."
+	send_message(new_text, priority)
+
+
+func _on_line_edit_text_submitted(new_text: String) -> void:
+	submit_chat_message(new_text)
 
 
 func _on_chunk_received(delta: String) -> void:
-	# 流式缓冲，两阶段完成后统一呈现
 	_response_buffer += delta
+	# 流式输出期间实时更新字幕
+	if label != null:
+		label.text = _response_buffer
 
 
 func _on_complete(full_text: String, _finish_reason: String, usage: Dictionary) -> void:
-	# 调用父类完成逻辑（追加历史、记录 token）
+	if debug_log:
+		print("[对话LLM] 完成: %s" % full_text)
 	super._on_complete(full_text, _finish_reason, usage)
 
 	# 触发 Live2D 控制分析
@@ -53,11 +67,10 @@ func _on_complete(full_text: String, _finish_reason: String, usage: Dictionary) 
 		var start_idx: int = maxi(1, history.size() - rounds * 2)
 		for i: int in range(start_idx, history.size()):
 			recent.append(history[i])
+		_live2d_controller.debug_log = debug_log
 		_live2d_controller.analyze_and_apply(full_text, system_prompt, recent, _on_control_complete)
 	else:
-		# 无控制器时直接输出文本
-		label.text = _response_buffer
-		_response_buffer = ""
+		_finish_presentation()
 
 
 ## 控制阶段完成回调。两阶段均完成，文本和表情同步呈现。
@@ -65,5 +78,15 @@ func _on_complete(full_text: String, _finish_reason: String, usage: Dictionary) 
 func _on_control_complete(error_msg: String = "") -> void:
 	if error_msg != "":
 		push_warning("Live2D控制失败: %s，仅输出文本" % error_msg)
-	label.text = _response_buffer
+	elif debug_log:
+		print("[Live2D控制] 表情/动作已应用")
+	_finish_presentation()
+
+
+## 两阶段完成后统一呈现文本并发射信号。
+func _finish_presentation() -> void:
+	var final_text := _response_buffer
+	if label != null:
+		label.text = final_text
 	_response_buffer = ""
+	presentation_completed.emit(final_text)

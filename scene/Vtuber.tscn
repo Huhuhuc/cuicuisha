@@ -3,29 +3,18 @@
 [ext_resource type="Script" uid="uid://b8n4osp6ohldc" path="res://script/vtuber/VtuberCharacter.gd" id="1_57t8n"]
 [ext_resource type="Script" uid="uid://b1hibcxjn5yne" path="res://script/vtuber/Live2DController.gd" id="2_vci4u"]
 
-[node name="Vtuber" type="Node2D" unique_id=2015654448 node_paths=PackedStringArray("label")]
+[node name="Vtuber" type="Control" unique_id=2015654448]
+clip_contents = true
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
 script = ExtResource("1_57t8n")
 config_path = "res://config/vtuber.cfg"
-label = NodePath("Label")
 current_provider = "DeepSeek"
 current_model = "deepseek-v4-flash"
-
-[node name="LineEdit" type="LineEdit" parent="." unique_id=1444648874]
-offset_left = 245.0
-offset_top = 689.0
-offset_right = 540.0
-offset_bottom = 731.0
-placeholder_text = "在此输入文字"
-expand_to_text_length = true
-caret_blink = true
-
-[node name="Label" type="Label" parent="." unique_id=378291095]
-offset_left = 639.0
-offset_top = 56.0
-offset_right = 937.0
-offset_bottom = 309.0
-text = "等待响应...."
-autowrap_mode = 3
 
 [node name="GDCubismUserModel" type="GDCubismUserModel" parent="." unique_id=1936184614]
 assets = "res://assets/model3/mao_pro.model3.json"
@@ -34,9 +23,9 @@ anim_loop = true
 anim_loop_fade_in = true
 anim_expression = "exp_03"
 anim_motion = "Idle_0"
-ParamAngleX = -6.7028317
-ParamAngleY = 1.4621286
-ParamAngleZ = -4.0185194
+ParamAngleX = -0.808904
+ParamAngleY = -0.063189514
+ParamAngleZ = 4.094414
 ParamCheek = 0.0
 ParamFaceInkOn = 0.0
 ParamEyeLOpen = 1.0
@@ -66,10 +55,10 @@ ParamMouthUp = 1.0
 ParamMouthDown = 0.0
 ParamMouthAngry = 0.0
 ParamMouthAngryLine = 0.0
-ParamBodyAngleX = -1.9171467
+ParamBodyAngleX = 0.25702527
 ParamBodyAngleY = 0.0
 ParamBodyAngleZ = 0.0
-ParamBreath = 0.49273837
+ParamBreath = 0.4039982
 ParamLeftShoulderUp = 0.0
 ParamRightShoulderUp = 0.0
 ParamArmLA01 = 0.0
@@ -97,25 +86,25 @@ ParamHandRB = 0.0
 ParamAllX = 0.0
 ParamAllY = 0.0
 ParamAllRotate = 0.0
-ParamHairFront = -0.017135382
-ParamHairSideL = -0.016622424
-ParamHairSideR = -0.016622424
-ParamHairBack = -0.017138243
-ParamHairBackR = -0.016762376
-ParamHairBackL = -0.016762376
-ParamoHairMesh = -0.018402457
-ParamHairFrontFuwa = 0.0031514168
-ParamHairSideFuwa = 0.0041389465
-ParamHairBackFuwa = 0.007428825
-ParamWing = 0.005093515
-ParamRibbon = 0.0027292967
-ParamHatBrim = 0.0053438544
-ParamHatTop = -0.003643632
-ParamAccessory1 = 0.0013480186
-ParamAccessory2 = -0.001462698
-ParamString = 0.00075912476
-ParamRobeL = 0.00076150894
-ParamRobeR = 0.00076150894
+ParamHairFront = 0.019185305
+ParamHairSideL = 0.019118607
+ParamHairSideR = 0.019118607
+ParamHairBack = 0.02112931
+ParamHairBackR = 0.019870222
+ParamHairBackL = 0.019870222
+ParamoHairMesh = 0.021728694
+ParamHairFrontFuwa = 0.0018497705
+ParamHairSideFuwa = 0.0026370287
+ParamHairBackFuwa = 0.0048460364
+ParamWing = 0.009626233
+ParamRibbon = 0.005361557
+ParamHatBrim = 0.0047443807
+ParamHatTop = 0.003564477
+ParamAccessory1 = 0.0049737096
+ParamAccessory2 = -0.004952848
+ParamString = 0.0029919147
+ParamRobeL = 0.0037013888
+ParamRobeR = 0.0037013888
 ParamRobeFuwa = 0.0
 ParamHeartMissOn = 0.0
 ParamHeartBackMissOn = 0.0
@@ -193,7 +182,7 @@ PartArmRB = 0.0
 PartEyeBall = 1.0
 PartWandA = 1.0
 PartWandB = 1.0
-position = Vector2(382.18103, 287.63144)
+position = Vector2(294.1084, 419.15527)
 scale = Vector2(0.1, 0.1)
 
 [node name="GDCubismEffectBreath" type="GDCubismEffectBreath" parent="GDCubismUserModel" unique_id=1767061696]
@@ -205,7 +194,6 @@ script = ExtResource("2_vci4u")
 config_path = null
 
 [connection signal="chunk_received" from="." to="." method="_on_chunk_received"]
-[connection signal="text_submitted" from="LineEdit" to="." method="_on_line_edit_text_submitted"]
 [connection signal="cubism_epilogue" from="GDCubismUserModel/Live2dController" to="GDCubismUserModel/Live2dController" method="_on_cubism_epilogue"]
 [connection signal="cubism_init" from="GDCubismUserModel/Live2dController" to="GDCubismUserModel/Live2dController" method="_on_cubism_init"]
 [connection signal="cubism_process" from="GDCubismUserModel/Live2dController" to="GDCubismUserModel/Live2dController" method="_on_cubism_process"]

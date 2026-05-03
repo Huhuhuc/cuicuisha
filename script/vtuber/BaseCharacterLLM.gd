@@ -7,11 +7,14 @@
 
 @tool
 @abstract class_name BaseAICharacter
-extends Node2D
+extends Control
 
 
 
 @export_category("LLM Settings")
+
+## 开启后在控制台输出 LLM 请求/响应上下文和 Live2D 控制日志。
+@export var debug_log: bool = false
 ## 系统提示词，子类在 _ready 前赋值。
 var system_prompt: String;
 
@@ -126,6 +129,13 @@ func send_message(content: String, priority: int = 0) -> void:
 	var dicts: Array = []
 	for msg: LLMMessage in history:
 		dicts.append(msg.to_openai_dict())
+	# 打印发送给 LLM 的上下文
+		if debug_log:
+			print("[对话LLM] 发送上下文:")
+			for d: Dictionary in dicts:
+				var msg_role: String = str(d.get("role", "?"))
+				var msg_text: String = str(d.get("content", ""))
+				print("  [%s] %s" % [msg_role, msg_text])
 	_current_request = _llm.start_chat(dicts, _on_chunk, _on_complete, _on_error, priority, _tools, _provider, _model)
 
 

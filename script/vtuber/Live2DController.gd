@@ -24,6 +24,9 @@ var _pending_on_complete: Callable
 var _pending_messages: Array = []
 var _initialized: bool = false
 
+## 由 VtuberCharacter 传入，控制是否输出调试日志。
+var debug_log: bool = false
+
 
 ## 模型初始化时触发，获取模型引用并加载控制配置。
 func _on_cubism_init(model: GDCubismUserModel) -> void:
@@ -102,6 +105,14 @@ func analyze_and_apply(full_text: String, character_prompt: String, recent_histo
 	_pending_messages = messages
 	_retry_count = 0
 
+	# 打印发送给控制 LLM 的上下文
+	if debug_log:
+		print("[控制LLM] 发送上下文:")
+		for d: Dictionary in messages:
+			var role: String = str(d.get("role", "?"))
+			var content: String = str(d.get("content", ""))
+			print("  [%s] %s" % [role, content])
+
 	_send_control_request()
 
 
@@ -142,7 +153,8 @@ func _on_control_error(msg: String) -> void:
 	_current_request = null
 	_retry_count += 1
 	if _retry_count <= _max_retries:
-		print("[Live2DController] 控制请求失败(第%d次)，正在重试: %s" % [_retry_count, msg])
+		if debug_log:
+			print("[Live2DController] 控制请求失败(第%d次)，正在重试: %s" % [_retry_count, msg])
 		_send_control_request()
 	else:
 		push_warning("[Live2DController] 控制请求重试 %d 次后仍失败: %s" % [_max_retries, msg])
