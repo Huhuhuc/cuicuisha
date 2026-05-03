@@ -31,7 +31,7 @@ func setup(gift_icon_path: String, gift_price: int, container_size: Vector2) -> 
 ## 加载礼物图标，文件不存在时回退到默认图标。
 ## [param path] 图标资源路径
 func _load_texture(path: String) -> void:
-	if FileAccess.file_exists(path):
+	if ResourceLoader.exists(path):
 		texture = load(path)
 	else:
 		texture = load("res://icon.svg")

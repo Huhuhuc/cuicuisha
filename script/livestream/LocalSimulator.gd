@@ -11,11 +11,11 @@ extends BarrageSource
 
 ## 弹幕最小间隔（秒）
 @export_range(0.5, 30.0, 0.1)
-var min_interval: float = 2.0
+var min_interval: float = 5.0
 
 ## 弹幕最大间隔（秒）
 @export_range(0.5, 30.0, 0.1)
-var max_interval: float = 5.0
+var max_interval: float = 12.0
 
 var _timer: Timer
 
