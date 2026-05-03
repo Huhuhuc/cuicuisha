@@ -34,9 +34,9 @@ anim_loop = true
 anim_loop_fade_in = true
 anim_expression = "exp_03"
 anim_motion = "Idle_0"
-ParamAngleX = 0.0
-ParamAngleY = 0.0
-ParamAngleZ = 0.0
+ParamAngleX = -6.7028317
+ParamAngleY = 1.4621286
+ParamAngleZ = -4.0185194
 ParamCheek = 0.0
 ParamFaceInkOn = 0.0
 ParamEyeLOpen = 1.0
@@ -66,10 +66,10 @@ ParamMouthUp = 1.0
 ParamMouthDown = 0.0
 ParamMouthAngry = 0.0
 ParamMouthAngryLine = 0.0
-ParamBodyAngleX = 0.0
+ParamBodyAngleX = -1.9171467
 ParamBodyAngleY = 0.0
 ParamBodyAngleZ = 0.0
-ParamBreath = 0.0
+ParamBreath = 0.49273837
 ParamLeftShoulderUp = 0.0
 ParamRightShoulderUp = 0.0
 ParamArmLA01 = 0.0
@@ -97,25 +97,25 @@ ParamHandRB = 0.0
 ParamAllX = 0.0
 ParamAllY = 0.0
 ParamAllRotate = 0.0
-ParamHairFront = 0.0
-ParamHairSideL = 0.0
-ParamHairSideR = 0.0
-ParamHairBack = 0.0
-ParamHairBackR = 0.0
-ParamHairBackL = 0.0
-ParamoHairMesh = 0.0
-ParamHairFrontFuwa = 0.0
-ParamHairSideFuwa = 0.0
-ParamHairBackFuwa = 0.0
-ParamWing = 0.0
-ParamRibbon = 0.0
-ParamHatBrim = 0.0
-ParamHatTop = 0.0
-ParamAccessory1 = 0.0
-ParamAccessory2 = 0.0
-ParamString = 0.0
-ParamRobeL = 0.0
-ParamRobeR = 0.0
+ParamHairFront = -0.017135382
+ParamHairSideL = -0.016622424
+ParamHairSideR = -0.016622424
+ParamHairBack = -0.017138243
+ParamHairBackR = -0.016762376
+ParamHairBackL = -0.016762376
+ParamoHairMesh = -0.018402457
+ParamHairFrontFuwa = 0.0031514168
+ParamHairSideFuwa = 0.0041389465
+ParamHairBackFuwa = 0.007428825
+ParamWing = 0.005093515
+ParamRibbon = 0.0027292967
+ParamHatBrim = 0.0053438544
+ParamHatTop = -0.003643632
+ParamAccessory1 = 0.0013480186
+ParamAccessory2 = -0.001462698
+ParamString = 0.00075912476
+ParamRobeL = 0.00076150894
+ParamRobeR = 0.00076150894
 ParamRobeFuwa = 0.0
 ParamHeartMissOn = 0.0
 ParamHeartBackMissOn = 0.0
@@ -197,12 +197,12 @@ position = Vector2(382.18103, 287.63144)
 scale = Vector2(0.1, 0.1)
 
 [node name="GDCubismEffectBreath" type="GDCubismEffectBreath" parent="GDCubismUserModel" unique_id=1767061696]
-active = false
 
 [node name="GDCubismEffectEyeBlink" type="GDCubismEffectEyeBlink" parent="GDCubismUserModel" unique_id=1116640021]
 
 [node name="Live2dController" type="GDCubismEffectCustom" parent="GDCubismUserModel" unique_id=969826744]
 script = ExtResource("2_vci4u")
+config_path = null
 
 [connection signal="chunk_received" from="." to="." method="_on_chunk_received"]
 [connection signal="text_submitted" from="LineEdit" to="." method="_on_line_edit_text_submitted"]
