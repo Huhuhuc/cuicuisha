@@ -1,6 +1,12 @@
 class_name LiveStream
 extends Control
 
+## 直播主场景控制器。
+## 负责弹幕事件分发、UI 渲染编排、LLM 请求队列管理和 VTuber 交互。
+##
+## 弹幕事件流：BarrageSource → _on_barrage_received → 按类型分发渲染 + 入队 LLM
+## LLM 请求流：_enqueue_llm → 优先级排序 → _try_send_next_llm_message → VTuber 回调解锁队列
+
 @onready var info_bar: Label = %主播信息栏
 @onready var affection_bar: ProgressBar = %好感度条
 @onready var affection_label: Label = %好感度标签
@@ -16,32 +22,32 @@ extends Control
 @onready var simulator: LocalSimulator = %本地模拟器
 @onready var vtuber: Node = %虚拟主播
 
-var gift_types := {
-	"heart": {"name": "小爱心", "icon": "res://assets/livestream/heart.svg", "price": 10, "affection": 2},
-	"star": {"name": "闪耀星星", "icon": "res://assets/livestream/star.svg", "price": 50, "affection": 10},
-	"gift_box": {"name": "超级礼盒", "icon": "res://assets/livestream/gift.svg", "price": 200, "affection": 50},
-	"rocket": {"name": "大火箭", "icon": "res://assets/livestream/rocket.svg", "price": 1000, "affection": 200}
-}
+# 礼物类型配置，从 config/gift_types.cfg 加载
+var gift_types: Dictionary = {}
 
 var affection_points: int = 0
 var _vtuber: Node = null
 var _llm_busy: bool = false
+# 按优先级降序排列的 LLM 请求队列，串行消费
 var _message_queue: Array[Dictionary] = []
 
 
 func _ready() -> void:
 	randomize()
+	_load_gift_config()
 	_init_vtuber()
 	_connect_signals()
 	_update_ui()
 	simulator.start()
 
 
+## 退出时停止模拟器
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and simulator != null:
 		simulator.stop()
 
 
+## 绑定 VTuber 节点的表现完成和错误信号
 func _init_vtuber() -> void:
 	_vtuber = vtuber
 	if _vtuber.has_signal("presentation_completed"):
@@ -50,6 +56,7 @@ func _init_vtuber() -> void:
 		_vtuber.response_error.connect(_on_vtuber_response_error)
 
 
+## 连接 UI 按钮和弹幕源的信号
 func _connect_signals() -> void:
 	send_button.pressed.connect(_on_send_button_pressed)
 	gift_button.pressed.connect(_on_gift_button_pressed)
@@ -57,13 +64,29 @@ func _connect_signals() -> void:
 	simulator.barrage_received.connect(_on_barrage_received)
 
 
+## 从配置文件加载礼物类型定义。
+## 配置格式见 config/gift_types.cfg，每个礼物一个 section。
+func _load_gift_config() -> void:
+	var config := ConfigFile.new()
+	config.load("res://config/gift_types.cfg")
+	for section in config.get_sections():
+		gift_types[section] = {
+			"name": config.get_value(section, "name"),
+			"icon": config.get_value(section, "icon"),
+			"price": config.get_value(section, "price"),
+			"affection": config.get_value(section, "affection"),
+		}
+
+
+## 刷新顶部信息栏和好感度显示
 func _update_ui() -> void:
 	info_bar.text = "主播: 虚拟女孩 | 在线人数: 1234 | Token: 500 | 时长: 00:12:34"
 	affection_bar.value = affection_points
 	affection_label.text = "好感度: %d" % affection_points
 
 
-# 弹幕事件分发
+## 弹幕事件分发入口。根据 metadata.type 分流到对应的渲染和入队逻辑。
+## 事件类型优先级：player(30) > sc(20) > normal(1)
 func _on_barrage_received(user: String, text: String, metadata: Dictionary) -> void:
 	var event_type := str(metadata.get("type", "normal"))
 	match event_type:
@@ -85,7 +108,10 @@ func _on_barrage_received(user: String, text: String, metadata: Dictionary) -> v
 			_enqueue_llm(user, text, int(metadata.get("priority", 1)))
 
 
-# 渲染弹幕列表条目
+## 渲染右侧弹幕列表中的一行消息，并自动滚动到底部。
+## [param user] 用户名
+## [param text] 消息内容
+## [param color] 文字颜色（按事件类型区分）
 func _render_chat_line(user: String, text: String, color: Color) -> void:
 	var label := Label.new()
 	label.text = "%s: %s" % [user, text]
@@ -96,58 +122,29 @@ func _render_chat_line(user: String, text: String, color: Color) -> void:
 	chat_display.scroll_vertical = chat_display.get_v_scroll_bar().max_value
 
 
-# 飘屏弹幕动画
+## 生成飘屏弹幕，由 DanmakuLabel 组件自包含动画和销毁。
+## [param text] 弹幕文本
+## [param color] 文字颜色
 func _spawn_danmaku(text: String, color: Color) -> void:
-	var label := Label.new()
-	label.text = text
-	label.modulate = color
-	label.add_theme_constant_override("outline_size", 2)
+	var label := DanmakuLabel.new()
 	barrage_overlay.add_child(label)
-
-	var container_height := maxf(80.0, barrage_overlay.size.y)
-	var random_y := randf_range(20.0, container_height - 40.0)
-	label.position = Vector2(barrage_overlay.size.x, random_y)
-
-	var duration := randf_range(8.0, 12.0)
-	var tween := create_tween()
-	tween.tween_property(label, "position:x", -label.size.x - 500.0, duration)
-	tween.finished.connect(func() -> void: label.queue_free())
+	label.setup(text, color, barrage_overlay.size)
 
 
-# SC 面板渲染
+## 渲染 SC 面板，配色由 ScPanel 组件内部按金额决定。
+## [param user] 发送者名称
+## [param text] 留言内容
+## [param amount] SC 金额
 func _render_sc(user: String, text: String, amount: int) -> void:
-	var sc_panel := PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	var bg_color := Color(0.1, 0.5, 0.8, 0.9)
-	if amount >= 1000:
-		bg_color = Color(0.8, 0.2, 0.2, 0.9)
-	elif amount >= 500:
-		bg_color = Color(0.9, 0.5, 0.1, 0.9)
-	elif amount >= 100:
-		bg_color = Color(0.8, 0.7, 0.1, 0.9)
-	style.bg_color = bg_color
-	style.set_corner_radius_all(5)
-	style.border_width_left = 4
-	style.border_color = Color(1, 1, 1, 0.3)
-	sc_panel.add_theme_stylebox_override("panel", style)
-
-	var v_box := VBoxContainer.new()
-	var name_label := Label.new()
-	name_label.text = "￥%d | %s" % [amount, user]
-	name_label.add_theme_font_size_override("font_size", 14)
-	name_label.modulate = Color(1, 1, 1, 0.8)
-	var content_label := Label.new()
-	content_label.text = text
-	content_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	content_label.add_theme_font_size_override("font_size", 16)
-
-	v_box.add_child(name_label)
-	v_box.add_child(content_label)
-	sc_panel.add_child(v_box)
-	sc_msg_area.add_child(sc_panel)
+	var panel: ScPanel = preload("res://scene/ScPanel.tscn").instantiate()
+	sc_msg_area.add_child(panel)
+	panel.setup(user, text, amount)
 
 
-# 礼物特效渲染
+## 渲染礼物特效并更新好感度。
+## 礼物动画由 GiftEffect 组件自包含管理，无需手动清理。
+## [param user] 赠送者名称
+## [param gift_id] 礼物 ID，对应 config/gift_types.cfg 中的 section
 func _render_gift(user: String, gift_id: String) -> void:
 	if not gift_types.has(gift_id):
 		gift_id = "heart"
@@ -155,40 +152,23 @@ func _render_gift(user: String, gift_id: String) -> void:
 	_add_affection(int(gift.affection))
 	_render_chat_line(user, "赠送了%s" % str(gift.name), Color(1.0, 0.5, 0.9))
 
-	var icon := TextureRect.new()
-	if FileAccess.file_exists(str(gift.icon)):
-		icon.texture = load(str(gift.icon))
-	else:
-		icon.texture = load("res://icon.svg")
-	icon.custom_minimum_size = Vector2(64, 64)
-	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	barrage_overlay.add_child(icon)
-
-	icon.position = Vector2(barrage_overlay.size.x * 0.5 - 32.0, barrage_overlay.size.y)
-	var target_scale := 1.5
-	if int(gift.price) >= 1000:
-		target_scale = 3.0
-	elif int(gift.price) >= 200:
-		target_scale = 2.0
-
-	var tween := create_tween().set_parallel(true)
-	tween.tween_property(icon, "position:y", barrage_overlay.size.y * 0.5 - 32.0 * target_scale, 1.0).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tween.tween_property(icon, "scale", Vector2(target_scale, target_scale), 0.5)
-
-	await get_tree().create_timer(1.5).timeout
-	var fade := create_tween()
-	fade.tween_property(icon, "modulate:a", 0.0, 0.5)
-	fade.finished.connect(func() -> void: icon.queue_free())
+	var effect: GiftEffect = preload("res://scene/GiftEffect.tscn").instantiate()
+	barrage_overlay.add_child(effect)
+	effect.setup(str(gift.icon), int(gift.price), barrage_overlay.size)
 
 
-# 好感度更新
+## 累加好感度，clamp 到 [0, 100]。
+## [param points] 本次增减的好感度值
 func _add_affection(points: int) -> void:
 	affection_points = clampi(affection_points + points, 0, 100)
 	_update_ui()
 
 
-# LLM 请求队列：串行化，避免弹幕取消活跃请求
+## 将消息入队 LLM 请求队列，按优先级降序排列后尝试发送。
+## 队列保证同时只有一个 LLM 请求在执行，避免弹幕并发覆盖活跃回复。
+## [param user] 发送者名称
+## [param text] 消息内容
+## [param priority] 优先级（越大越优先）
 func _enqueue_llm(user: String, text: String, priority: int) -> void:
 	_message_queue.append({
 		"user": user,
@@ -201,6 +181,8 @@ func _enqueue_llm(user: String, text: String, priority: int) -> void:
 	_try_send_next_llm_message()
 
 
+## 尝试发送队列中优先级最高的消息。
+## 当 _llm_busy 为 true 时跳过，由 VTuber 回调解锁后再触发。
 func _try_send_next_llm_message() -> void:
 	if _llm_busy or _message_queue.is_empty() or _vtuber == null:
 		return
@@ -208,27 +190,31 @@ func _try_send_next_llm_message() -> void:
 	_llm_busy = true
 	subtitle_area.text = "响应中...."
 	var content := "%s: %s" % [str(item.user), str(item.text)]
+	# 优先使用两阶段管线接口，回退到基础接口
 	if _vtuber.has_method("submit_chat_message"):
 		_vtuber.submit_chat_message(content, int(item.priority))
 	else:
 		_vtuber.send_message(content, int(item.priority))
 
 
-# VTuber 表现完成回调
+## VTuber 表现完成回调：解锁队列、显示字幕、处理下一条消息。
+## [param full_text] VTuber 的完整回复文本
 func _on_vtuber_presentation_completed(full_text: String) -> void:
 	_llm_busy = false
 	_show_anchor_text(full_text)
 	_try_send_next_llm_message()
 
 
-# VTuber 响应错误回调
+## VTuber 响应错误回调：解锁队列、显示错误信息。
+## [param msg] 错误描述
 func _on_vtuber_response_error(msg: String) -> void:
 	_llm_busy = false
 	subtitle_area.text = "响应异常: %s" % msg
 	_try_send_next_llm_message()
 
 
-# 字幕显示动画
+## 字幕区淡入动画。
+## [param text] 要显示的字幕文本
 func _show_anchor_text(text: String) -> void:
 	subtitle_area.text = text
 	subtitle_area.modulate.a = 0.0
@@ -236,6 +222,7 @@ func _show_anchor_text(text: String) -> void:
 	tween.tween_property(subtitle_area, "modulate:a", 1.0, 0.3)
 
 
+## 发送按钮回调：以玩家身份（优先级 30）发送弹幕
 func _on_send_button_pressed() -> void:
 	var text := line_edit.text.strip_edges()
 	if text.is_empty():
@@ -244,6 +231,7 @@ func _on_send_button_pressed() -> void:
 	_on_barrage_received("我", text, {"type": "player", "priority": 30})
 
 
+## 输入框回车回调：同发送按钮逻辑
 func _on_line_edit_text_submitted(new_text: String) -> void:
 	var text := new_text.strip_edges()
 	if text.is_empty():
@@ -252,7 +240,7 @@ func _on_line_edit_text_submitted(new_text: String) -> void:
 	_on_barrage_received("我", text, {"type": "player", "priority": 30})
 
 
-# 送礼按钮：礼物 ID 稳定一致
+## 送礼按钮回调：随机选择一种礼物类型触发
 func _on_gift_button_pressed() -> void:
 	var keys := gift_types.keys()
 	var gift_id: String = keys.pick_random()

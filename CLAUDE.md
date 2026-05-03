@@ -96,6 +96,16 @@ third_party/     # git 子模块（gd_cubism、live-scene）
 - **上下文压缩**：FIFO 删除最早消息（保留 system_prompt），以模型硬限制和角色软限制中较小值为准
 - **并发控制**：LLM 请求全局并发限制（默认 3），溢出进入优先级队列
 
+## 推荐 Skills
+
+| Skill | 适用场景 |
+|-------|---------|
+| `godot-gdscript-guide` | 编写或审查 GDScript 代码时必读（命名、类型、信号、反模式） |
+| `godot-interactive` | 需要操作运行中的 Godot 编辑器（场景、节点、调试、运行） |
+| `godot-gut-test` | 编写单元测试或集成测试（GUT 框架） |
+| `godot-scene-design` | 设计场景层级、选择节点类型、理解 .tscn 格式 |
+| `godot-shader` | 编写或修改 Shader（2D/3D 效果、后处理） |
+
 ## 测试
 
 - 框架：GUT（`addons/gut/`）
