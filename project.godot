@@ -11,15 +11,24 @@ config_version=5
 [application]
 
 config/name="project_cuicuisha"
-run/main_scene="uid://cpl6u0vtyp5hq"
+run/main_scene="res://scene/LiveStream.tscn"
 config/features=PackedStringArray("4.6", "GL Compatibility")
 run/max_fps=60
 config/icon="res://icon.svg"
+
+[autoload]
+
+LLM="*res://script/LLM/llm_connect.gd"
+MCPGameBridge="res://addons/godot_mcp/game_bridge/mcp_game_bridge.gd"
 
 [display]
 
 window/size/viewport_width=1920
 window/size/viewport_height=1080
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/godot_mcp/plugin.cfg", "res://addons/gut/plugin.cfg")
 
 [gdextension]
 
@@ -28,6 +37,13 @@ gd_cubism=true
 [godot]
 
 stride_preload=true
+
+[godot_mcp]
+
+bind_mode=0
+custom_bind_ip=""
+port_override_enabled=false
+port_override=6550
 
 [physics]
 

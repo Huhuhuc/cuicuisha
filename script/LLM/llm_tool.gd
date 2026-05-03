@@ -1,9 +1,9 @@
-class_name LLMTool
-extends RefCounted
 ## LLM Function Calling 的工具基类。
 ##
 ## 所有自定义工具必须继承此类，在 [method _init] 中设置 [member name]、[member description]、
 ## [member parameters]，并重写 [method execute]。
+class_name LLMTool
+extends RefCounted
 ##
 ## 使用示例：
 ## [codeblock]
@@ -53,3 +53,5 @@ func to_dict() -> Dictionary:
 			"parameters": parameters,
 		}
 	}
+
+

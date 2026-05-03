@@ -1,0 +1,201 @@
+[gd_scene format=3 uid="uid://cy5o8gh0v0yl6"]
+
+[ext_resource type="Script" uid="uid://b8n4osp6ohldc" path="res://script/vtuber/VtuberCharacter.gd" id="1_57t8n"]
+[ext_resource type="Script" uid="uid://b1hibcxjn5yne" path="res://script/vtuber/Live2DController.gd" id="2_vci4u"]
+
+[node name="Vtuber" type="Control" unique_id=2015654448]
+clip_contents = true
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_57t8n")
+config_path = "res://config/vtuber.cfg"
+current_provider = "DeepSeek"
+current_model = "deepseek-v4-flash"
+
+[node name="GDCubismUserModel" type="GDCubismUserModel" parent="." unique_id=1936184614]
+assets = "res://assets/model3/mao_pro.model3.json"
+playback_process_mode = 0
+anim_loop = true
+anim_loop_fade_in = true
+anim_expression = "exp_03"
+anim_motion = "Idle_0"
+ParamAngleX = -0.808904
+ParamAngleY = -0.063189514
+ParamAngleZ = 4.094414
+ParamCheek = 0.0
+ParamFaceInkOn = 0.0
+ParamEyeLOpen = 1.0
+ParamEyeLSmile = 0.0
+ParamEyeLForm = 0.0
+ParamEyeROpen = 1.0
+ParamEyeRSmile = 0.0
+ParamEyeRForm = 0.0
+ParamEyeBallX = 0.0
+ParamEyeBallY = 0.0
+ParamEyeBallForm = 0.0
+ParamEyeEffect = 0.0
+ParamBrowLY = 0.0
+ParamBrowRY = 0.0
+ParamBrowLX = 0.0
+ParamBrowRX = 0.0
+ParamBrowLAngle = 0.0
+ParamBrowRAngle = 0.0
+ParamBrowLForm = 0.0
+ParamBrowRForm = 0.0
+ParamA = 0.0
+ParamI = 0.0
+ParamU = 0.0
+ParamE = 0.0
+ParamO = 0.0
+ParamMouthUp = 1.0
+ParamMouthDown = 0.0
+ParamMouthAngry = 0.0
+ParamMouthAngryLine = 0.0
+ParamBodyAngleX = 0.25702527
+ParamBodyAngleY = 0.0
+ParamBodyAngleZ = 0.0
+ParamBreath = 0.4039982
+ParamLeftShoulderUp = 0.0
+ParamRightShoulderUp = 0.0
+ParamArmLA01 = 0.0
+ParamArmLA02 = 0.0
+ParamArmLA03 = 0.0
+ParamHandLA = 0.0
+ParamArmRA01 = 0.0
+ParamArmRA02 = 0.0
+ParamArmRA03 = 0.0
+ParamWandRotate = 0.0
+ParamHandRA = 0.0
+ParamInkDrop = 0.0
+ParamInkDropRotate = 0.0
+ParamInkDropOn = 0.0
+ParamArmLB01 = 0.0
+ParamArmLB02 = 0.0
+ParamArmLB03 = 0.0
+ParamHandLB = 0.0
+ParamHatForm = 0.0
+ParamArmRB01 = 0.0
+ParamArmRB02 = 0.0
+ParamArmRB02Y = 0.0
+ParamArmRB03 = 0.0
+ParamHandRB = 0.0
+ParamAllX = 0.0
+ParamAllY = 0.0
+ParamAllRotate = 0.0
+ParamHairFront = 0.019185305
+ParamHairSideL = 0.019118607
+ParamHairSideR = 0.019118607
+ParamHairBack = 0.02112931
+ParamHairBackR = 0.019870222
+ParamHairBackL = 0.019870222
+ParamoHairMesh = 0.021728694
+ParamHairFrontFuwa = 0.0018497705
+ParamHairSideFuwa = 0.0026370287
+ParamHairBackFuwa = 0.0048460364
+ParamWing = 0.009626233
+ParamRibbon = 0.005361557
+ParamHatBrim = 0.0047443807
+ParamHatTop = 0.003564477
+ParamAccessory1 = 0.0049737096
+ParamAccessory2 = -0.004952848
+ParamString = 0.0029919147
+ParamRobeL = 0.0037013888
+ParamRobeR = 0.0037013888
+ParamRobeFuwa = 0.0
+ParamHeartMissOn = 0.0
+ParamHeartBackMissOn = 0.0
+ParamHeartColorRainbow = 0.0
+ParamHeartHealOn = 0.0
+ParamHeartBackHealOn = 0.0
+ParamHeartColorHeal = 0.0
+ParamHeartDrow = 0.0
+ParamHeartSize = 0.0
+ParamHeartColorLight = 0.0
+ParamWandInkColorRainbow = 0.0
+ParamWandInkColorHeal = 0.0
+ParamWandInk = 0.0
+ParamSmokeOn = 0.0
+ParamSmoke = 0.0
+ParamExplosionChargeOn = 0.0
+ParamExplosionLightCharge = 0.0
+ParamExplosionOn = 0.0
+ParamExplosion = 0.0
+ParamRabbitElimination = 0.0
+ParamRabbitAppearance = 0.0
+ParamRabbitSize = 0.0
+ParamRabbitDraworder = 0.0
+ParamRabbitEar = 0.0
+ParamRabbitDirection = 0.0
+ParamRabbitLight = 0.0
+ParamRabbitLightSize = 0.0
+ParamRabbitX = 0.0
+ParamRabbitY = 1.0
+ParamRabbitRotate = 0.0
+ParamAuraOn = 0.0
+ParamAura = 0.0
+ParamAuraColor1 = 0.0
+ParamAuraColor2 = 0.0
+ParamHeartLightOn = 0.0
+ParamHeartLight = 0.0
+ParamHeartLightColor = 0.0
+ParamHealLightOn = 0.0
+ParamHealLight = 0.0
+ParamStrengthenLightOn = 0.0
+ParamStrengthenLight = 0.0
+ParamStrengthenLightMove = 0.0
+ParamMagicPositionX = 0.0
+ParamMagicPositionY = 0.0
+ParamAllColor1 = 0.0
+ParamAllColor2 = 0.0
+PartCore = 1.0
+Part = 1.0
+Part2 = 1.0
+PartInk = 1.0
+PartSmoke = 1.0
+PartExplosionLight = 1.0
+Partaura = 1.0
+PartLight = 1.0
+PartHeart = 1.0
+PartHat = 1.0
+PartHairSide = 1.0
+PartHairFront = 1.0
+PartHairBack = 1.0
+PartBrow = 1.0
+PartEye = 1.0
+PartCheek = 1.0
+PartNose = 1.0
+PartMouth = 1.0
+PartFace = 1.0
+PartEar = 1.0
+PartNeck = 1.0
+PartRobe = 1.0
+PartHoodie = 1.0
+PartLeg = 1.0
+PartArmLA = 1.0
+PartArmRA = 1.0
+PartArmLB = 0.0
+PartArmRB = 0.0
+PartEyeBall = 1.0
+PartWandA = 1.0
+PartWandB = 1.0
+position = Vector2(294.1084, 419.15527)
+scale = Vector2(0.1, 0.1)
+
+[node name="GDCubismEffectBreath" type="GDCubismEffectBreath" parent="GDCubismUserModel" unique_id=1767061696]
+
+[node name="GDCubismEffectEyeBlink" type="GDCubismEffectEyeBlink" parent="GDCubismUserModel" unique_id=1116640021]
+
+[node name="Live2dController" type="GDCubismEffectCustom" parent="GDCubismUserModel" unique_id=969826744]
+script = ExtResource("2_vci4u")
+config_path = null
+
+[connection signal="chunk_received" from="." to="." method="_on_chunk_received"]
+[connection signal="cubism_epilogue" from="GDCubismUserModel/Live2dController" to="GDCubismUserModel/Live2dController" method="_on_cubism_epilogue"]
+[connection signal="cubism_init" from="GDCubismUserModel/Live2dController" to="GDCubismUserModel/Live2dController" method="_on_cubism_init"]
+[connection signal="cubism_process" from="GDCubismUserModel/Live2dController" to="GDCubismUserModel/Live2dController" method="_on_cubism_process"]
+[connection signal="cubism_prologue" from="GDCubismUserModel/Live2dController" to="GDCubismUserModel/Live2dController" method="_on_cubism_prologue"]
+[connection signal="cubism_term" from="GDCubismUserModel/Live2dController" to="GDCubismUserModel/Live2dController" method="_on_cubism_term"]

@@ -1,0 +1,180 @@
+[gd_scene format=3 uid="uid://3dr40ye46ojc"]
+
+[ext_resource type="Script" uid="uid://borxbwsadtsrj" path="res://script/livestream/LiveStream.gd" id="1_livestream"]
+[ext_resource type="Script" uid="uid://cqdlp3mwxjamy" path="res://script/livestream/LocalSimulator.gd" id="2_simulator"]
+[ext_resource type="PackedScene" uid="uid://cy5o8gh0v0yl6" path="res://scene/Vtuber.tscn" id="3_vtuber"]
+
+[sub_resource type="GDScript" id="GDScript_nfws5"]
+script/source = "extends Label
+
+
+# Called when the node enters the scene tree for the first time.
+func _ready() -> void:
+	pass # Replace with function body.
+
+
+# Called every frame. 'delta' is the elapsed time since the previous frame.
+func _process(delta: float) -> void:
+	pass
+"
+
+[node name="直播间" type="Control" unique_id=2140532539]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_livestream")
+
+[node name="背景" type="ColorRect" parent="." unique_id=1308208907]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.35397142, 0.5497586, 0.5381301, 1)
+
+[node name="主布局" type="HBoxContainer" parent="." unique_id=1748401293]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 10.0
+offset_top = 10.0
+offset_right = -10.0
+offset_bottom = -10.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 15
+
+[node name="左侧面板" type="VBoxContainer" parent="主布局" unique_id=400902705]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="主播信息栏" type="Label" parent="主布局/左侧面板" unique_id=956679944]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "主播信息栏"
+
+[node name="好感度条" type="ProgressBar" parent="主布局/左侧面板" unique_id=1891633890]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 20)
+layout_mode = 2
+show_percentage = false
+
+[node name="好感度标签" type="Label" parent="主布局/左侧面板/好感度条" unique_id=1500422271]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 1)
+theme_override_font_sizes/font_size = 14
+text = "好感度: 0"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="直播画面" type="Control" parent="主布局/左侧面板" unique_id=1208751718]
+unique_name_in_owner = true
+clip_contents = true
+custom_minimum_size = Vector2(0, 640)
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="虚拟主播" parent="主布局/左侧面板/直播画面" unique_id=720220553 node_paths=PackedStringArray("label") instance=ExtResource("3_vtuber")]
+unique_name_in_owner = true
+layout_mode = 1
+offset_left = 431.0
+offset_top = -8.0
+offset_right = 431.0
+offset_bottom = -8.0
+label = NodePath("../字幕区")
+
+[node name="字幕区" type="Label" parent="主布局/左侧面板/直播画面" unique_id=2002754719]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 905.0
+offset_top = 151.0
+offset_right = 1308.0
+offset_bottom = 378.0
+autowrap_mode = 3
+script = SubResource("GDScript_nfws5")
+
+[node name="右侧面板" type="VBoxContainer" parent="主布局" unique_id=569434637]
+custom_minimum_size = Vector2(350, 0)
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="醒目留言标题" type="Label" parent="主布局/右侧面板" unique_id=268093129]
+layout_mode = 2
+text = "醒目留言 (SC)"
+
+[node name="醒目留言区" type="VBoxContainer" parent="主布局/右侧面板" unique_id=1935997110]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 100)
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="分隔线" type="HSeparator" parent="主布局/右侧面板" unique_id=2112194]
+layout_mode = 2
+
+[node name="弹幕标题" type="Label" parent="主布局/右侧面板" unique_id=588470813]
+layout_mode = 2
+text = "弹幕列表"
+
+[node name="弹幕滚动区" type="ScrollContainer" parent="主布局/右侧面板" unique_id=1747962388]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="弹幕列表" type="VBoxContainer" parent="主布局/右侧面板/弹幕滚动区" unique_id=1883699003]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_constants/separation = 5
+
+[node name="输入区" type="HBoxContainer" parent="主布局/右侧面板" unique_id=127484601]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="输入框" type="LineEdit" parent="主布局/右侧面板/输入区" unique_id=2131977603]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "输入弹幕..."
+
+[node name="发送按钮" type="Button" parent="主布局/右侧面板/输入区" unique_id=1290465969]
+unique_name_in_owner = true
+layout_mode = 2
+text = "发送"
+
+[node name="送礼按钮" type="Button" parent="主布局/右侧面板/输入区" unique_id=713090511]
+unique_name_in_owner = true
+layout_mode = 2
+text = "送礼"
+
+[node name="弹幕飘屏层" type="Control" parent="." unique_id=1747024157]
+unique_name_in_owner = true
+z_index = 10
+clip_contents = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -2.0
+offset_right = -2.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="本地模拟器" type="Node" parent="." unique_id=1072561377]
+unique_name_in_owner = true
+script = ExtResource("2_simulator")

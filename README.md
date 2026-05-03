@@ -1,13 +1,13 @@
 # cuicuisha_project
 
-
 ## 文件结构
 
 ```
 cuicuisha_project/
 ├── project.godot                  # Godot 项目配置
 ├── icon.svg                       # 项目图标
-├── model_setting.local.cfg        # 语言模型本地配置（需要自己配！）
+├── config/
+│   └── model_setting.local.cfg    # 语言模型本地配置（需要自己配！）
 ├── scene/
 │   └── Entry.tscn                 # 入口场景
 ├── script/
@@ -26,6 +26,10 @@ cuicuisha_project/
 │       │   └── libgd_cubism.windows.release.x86_64.dll
 │       └── res/
 │           └── shader/            # Cubism 渲染着色器
+├── third_party/
+│   └── gd_cubism/  <------gd_cubism 源码仓库（git submodule）
+│                          仅作源码参考，不参与项目实际运行
+│                          Godot 已通过 .gdignore 跳过此目录
 │   
 └── .godot/                        # Godot 编辑器缓存（已忽略）
 ```

@@ -1,38 +1,20 @@
 [gd_scene format=3 uid="uid://cpl6u0vtyp5hq"]
 
+[ext_resource type="PackedScene" uid="uid://cy5o8gh0v0yl6" path="res://scene/Vtuber.tscn" id="1_plm0i"]
+
 [sub_resource type="GDScript" id="GDScript_n8ycu"]
 script/source = "extends Node2D
 
 
-
-
 # Called when the node enters the scene tree for the first time.
 func _ready() -> void:
-	ensure_model_settings();
-
-
-
-# Called every frame. 'delta' is the elapsed time since the previous frame.
-func _process(delta: float) -> void:
 	pass
 
 
-func ensure_model_settings() -> void:
-	# 创建新的 ConfigFile 对象。
-	var config: ConfigFile = ConfigFile.new()
-
-	if config.load(\"res://model_setting.local.cfg\") == OK:
-		config.get_value(\"settings\", \"base_url\", LLMConnect.base_url)
-		config.get_value(\"settings\", \"model_name\", LLMConnect.model)
-		config.get_value(\"settings\", \"api_key\", LLMConnect.api_key)
-	else:
-		# 如果文件不存在或加载失败，则创建新的配置文件并保存默认值。
-		config.set_value(\"settings\", \"base_url\", \"在这里输入 base_url\")
-		config.set_value(\"settings\", \"model_name\", \"在这里输入 model_name\")
-		config.set_value(\"settings\", \"api_key\", \"在这里输入 api_key\")
-		config.save(\"res://model_setting.local.cfg\")
-		printerr(\"加载配置文件失败, 已创建新的配置文件，请编辑 res://model_setting.local.cfg 并重新运行程序。\")
-		"
+# Called every frame. 'delta' is the elapsed time since the previous frame.
+func _process(_delta: float) -> void:
+	pass
+	"
 
 [node name="Entry" type="Node2D" unique_id=1440894603]
 script = SubResource("GDScript_n8ycu")
@@ -41,3 +23,8 @@ script = SubResource("GDScript_n8ycu")
 anchor_mode = 0
 
 [node name="CanvasLayer" type="CanvasLayer" parent="." unique_id=630267513]
+
+[node name="Vtuber" parent="." unique_id=2015654448 instance=ExtResource("1_plm0i")]
+position = Vector2(592, 179)
+config_path = "res://config/vtuber.cfg"
+current_provider = "deepseek"

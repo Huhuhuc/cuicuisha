@@ -1,0 +1,246 @@
+class_name LiveStream
+extends Control
+
+## 直播主场景控制器。
+## 负责弹幕事件分发、UI 渲染编排和 VTuber 交互。
+##
+## 弹幕事件流：BarrageSource → _on_barrage_received → 按类型分发渲染 + 入队 LLM
+## LLM 请求流：_enqueue_llm → 优先级排序 → _try_send_next_llm_message → VTuber 回调解锁队列
+
+@onready var info_bar: Label = %主播信息栏
+@onready var affection_bar: ProgressBar = %好感度条
+@onready var affection_label: Label = %好感度标签
+@onready var live_frame: Control = %直播画面
+@onready var barrage_overlay: Control = %弹幕飘屏层
+@onready var subtitle_area: Label = %字幕区
+@onready var sc_msg_area: VBoxContainer = %醒目留言区
+@onready var chat_display: ScrollContainer = %弹幕滚动区
+@onready var chat_list: VBoxContainer = %弹幕列表
+@onready var line_edit: LineEdit = %输入框
+@onready var send_button: Button = %发送按钮
+@onready var gift_button: Button = %送礼按钮
+@onready var simulator: LocalSimulator = %本地模拟器
+@onready var vtuber: Node = %虚拟主播
+
+# 礼物类型配置，从 config/gift_types.cfg 加载
+var gift_types: Dictionary = {}
+
+var affection_points: int = 0
+var _llm_busy: bool = false
+# 按优先级降序排列的 LLM 请求队列，串行消费
+var _message_queue: Array[Dictionary] = []
+
+
+func _ready() -> void:
+	_load_gift_config()
+	_init_vtuber()
+	_connect_signals()
+	_update_ui()
+	simulator.start()
+
+
+## 退出时停止模拟器
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and simulator != null:
+		simulator.stop()
+
+
+## 绑定 VTuber 节点的表现完成和错误信号
+func _init_vtuber() -> void:
+	if vtuber.has_signal("presentation_completed"):
+		vtuber.presentation_completed.connect(_on_vtuber_presentation_completed)
+	if vtuber.has_signal("response_error"):
+		vtuber.response_error.connect(_on_vtuber_response_error)
+
+
+## 连接 UI 按钮和弹幕源的信号
+func _connect_signals() -> void:
+	send_button.pressed.connect(_on_send_button_pressed)
+	gift_button.pressed.connect(_on_gift_button_pressed)
+	line_edit.text_submitted.connect(_on_line_edit_text_submitted)
+	simulator.barrage_received.connect(_on_barrage_received)
+
+
+## 从配置文件加载礼物类型定义。
+## 配置格式见 config/gift_types.cfg，每个礼物一个 section。
+func _load_gift_config() -> void:
+	var config := ConfigFile.new()
+	config.load("res://config/gift_types.cfg")
+	for section in config.get_sections():
+		gift_types[section] = {
+			"name": config.get_value(section, "name"),
+			"icon": config.get_value(section, "icon"),
+			"price": config.get_value(section, "price"),
+			"affection": config.get_value(section, "affection"),
+		}
+
+
+## 刷新顶部信息栏和好感度显示
+func _update_ui() -> void:
+	info_bar.text = "主播: 虚拟女孩 | 在线人数: 1234 | Token: 500 | 时长: 00:12:34"
+	affection_bar.value = affection_points
+	affection_label.text = "好感度: %d" % affection_points
+
+
+## 弹幕事件分发入口。根据 metadata.type 分流到对应的渲染和入队逻辑。
+## 事件类型优先级：player(30) > sc(20) > normal(1)
+func _on_barrage_received(user: String, text: String, metadata: Dictionary) -> void:
+	var event_type := str(metadata.get("type", "normal"))
+	match event_type:
+		"sc":
+			_render_sc(user, text, int(metadata.get("amount", 0)))
+			_render_chat_line(user, text, Color(1.0, 0.85, 0.25))
+			_spawn_danmaku(text, Color(1.0, 0.85, 0.25))
+			_add_affection(int(metadata.get("amount", 0)) / 10)
+			_enqueue_llm(user, text, int(metadata.get("priority", 20)))
+		"gift":
+			_render_gift(user, str(metadata.get("gift_id", text)))
+		"player":
+			_render_chat_line(user, text, Color.CYAN)
+			_spawn_danmaku(text, Color.CYAN)
+			_enqueue_llm(user, text, int(metadata.get("priority", 30)))
+		_:
+			_render_chat_line(user, text, Color.WHITE)
+			_spawn_danmaku(text, Color.WHITE)
+			_enqueue_llm(user, text, int(metadata.get("priority", 1)))
+
+
+## 渲染右侧弹幕列表中的一行消息，并自动滚动到底部。
+## [param user] 用户名
+## [param text] 消息内容
+## [param color] 文字颜色（按事件类型区分）
+func _render_chat_line(user: String, text: String, color: Color) -> void:
+	var label := Label.new()
+	label.text = "%s: %s" % [user, text]
+	label.modulate = color
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	chat_list.add_child(label)
+	await get_tree().process_frame
+	chat_display.scroll_vertical = chat_display.get_v_scroll_bar().max_value
+
+
+## 生成飘屏弹幕，由 DanmakuLabel 组件自包含动画和销毁。
+## [param text] 弹幕文本
+## [param color] 文字颜色
+func _spawn_danmaku(text: String, color: Color) -> void:
+	var label := DanmakuLabel.new()
+	barrage_overlay.add_child(label)
+	label.setup(text, color, barrage_overlay.size)
+
+
+## 渲染 SC 面板，配色由 ScPanel 组件内部按金额决定。
+## [param user] 发送者名称
+## [param text] 留言内容
+## [param amount] SC 金额
+func _render_sc(user: String, text: String, amount: int) -> void:
+	var panel: ScPanel = preload("res://scene/ScPanel.tscn").instantiate()
+	sc_msg_area.add_child(panel)
+	panel.setup(user, text, amount)
+
+
+## 渲染礼物特效并更新好感度。
+## 礼物动画由 GiftEffect 组件自包含管理，无需手动清理。
+## [param user] 赠送者名称
+## [param gift_id] 礼物 ID，对应 config/gift_types.cfg 中的 section
+func _render_gift(user: String, gift_id: String) -> void:
+	if not gift_types.has(gift_id):
+		gift_id = "heart"
+	var gift: Dictionary = gift_types[gift_id]
+	_add_affection(int(gift.affection))
+	_render_chat_line(user, "赠送了%s" % str(gift.name), Color(1.0, 0.5, 0.9))
+
+	var effect: GiftEffect = preload("res://scene/GiftEffect.tscn").instantiate()
+	barrage_overlay.add_child(effect)
+	effect.setup(str(gift.icon), int(gift.price), barrage_overlay.size)
+
+
+## 累加好感度，clamp 到 [0, 100]。
+## [param points] 本次增减的好感度值
+func _add_affection(points: int) -> void:
+	affection_points = clampi(affection_points + points, 0, 100)
+	_update_ui()
+
+
+## 将消息入队 LLM 请求队列，按优先级降序排列后尝试发送。
+## 队列保证同时只有一个 LLM 请求在执行，避免弹幕并发覆盖活跃回复。
+## [param user] 发送者名称
+## [param text] 消息内容
+## [param priority] 优先级（越大越优先）
+func _enqueue_llm(user: String, text: String, priority: int) -> void:
+	_message_queue.append({
+		"user": user,
+		"text": text,
+		"priority": priority
+	})
+	_message_queue.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return int(a.priority) > int(b.priority)
+	)
+	_try_send_next_llm_message()
+
+
+## 尝试发送队列中优先级最高的消息。
+## 当 _llm_busy 为 true 时跳过，由 VTuber 回调解锁后再触发。
+func _try_send_next_llm_message() -> void:
+	if _llm_busy or _message_queue.is_empty():
+		return
+	var item: Dictionary = _message_queue.pop_front()
+	_llm_busy = true
+	subtitle_area.text = "响应中...."
+	var content := "%s: %s" % [str(item.user), str(item.text)]
+	# 优先使用两阶段管线接口，回退到基础接口
+	if vtuber.has_method("submit_chat_message"):
+		vtuber.submit_chat_message(content, int(item.priority))
+	else:
+		vtuber.send_message(content, int(item.priority))
+
+
+## VTuber 表现完成回调：解锁队列、显示字幕、处理下一条消息。
+## [param full_text] VTuber 的完整回复文本
+func _on_vtuber_presentation_completed(full_text: String) -> void:
+	_llm_busy = false
+	_show_anchor_text(full_text)
+	_try_send_next_llm_message()
+
+
+## VTuber 响应错误回调：解锁队列、显示错误信息。
+## [param msg] 错误描述
+func _on_vtuber_response_error(msg: String) -> void:
+	_llm_busy = false
+	subtitle_area.text = "响应异常: %s" % msg
+	_try_send_next_llm_message()
+
+
+## 字幕区淡入动画。
+## [param text] 要显示的字幕文本
+func _show_anchor_text(text: String) -> void:
+	subtitle_area.text = text
+	subtitle_area.modulate.a = 0.0
+	var tween := create_tween()
+	tween.tween_property(subtitle_area, "modulate:a", 1.0, 0.3)
+
+
+## 发送按钮回调
+func _on_send_button_pressed() -> void:
+	_submit_player_message(line_edit.text)
+
+
+## 输入框回车回调
+func _on_line_edit_text_submitted(new_text: String) -> void:
+	_submit_player_message(new_text)
+
+
+## 以玩家身份（优先级 30）提交弹幕，清空输入框。
+## [param raw_text] 原始输入文本
+func _submit_player_message(raw_text: String) -> void:
+	var text := raw_text.strip_edges()
+	if text.is_empty():
+		return
+	line_edit.clear()
+	_on_barrage_received("我", text, {"type": "player", "priority": 30})
+
+
+## 送礼按钮回调：随机选择一种礼物类型触发
+func _on_gift_button_pressed() -> void:
+	var keys := gift_types.keys()
+	var gift_id: String = keys.pick_random()
+	_on_barrage_received("我", gift_id, {"type": "gift", "gift_id": gift_id})
