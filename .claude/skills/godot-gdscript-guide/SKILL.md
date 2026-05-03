@@ -1,20 +1,20 @@
 ---
-name: godot-best-practices
-description: Use when generating GDScript code, creating Godot scenes, designing game architecture, or implementing patterns like state machines, object pooling, and save systems in Godot 4.x projects
+name: godot-gdscript-guide
+description: Use when writing or reviewing GDScript code — covers naming conventions, type hints, signals, script structure order, and common anti-patterns in Godot 4.x projects
 ---
 
-# Godot 4.x GDScript Best Practices
+# Godot GDScript 编写规范
 
-Core coding standards and architecture patterns for Godot 4.x GDScript. Only covers GDScript (not C#, GDExtension, or Godot 3.x).
+Godot 4.x GDScript 编码标准与架构模式参考。仅覆盖 GDScript（不含 C#、GDExtension 或 Godot 3.x）。
 
-## When to Use
+## 适用场景
 
-- Writing or reviewing GDScript code
-- Creating/organizing Godot scenes and node hierarchies
-- Implementing state machines, object pools, save systems
-- Questions about Godot patterns or GDScript conventions
+- 编写或审查 GDScript 代码
+- 创建/组织 Godot 场景和节点层级
+- 实现状态机、对象池、存档系统等模式
+- Godot 模式或 GDScript 惯用法相关问题
 
-**Do NOT use for:** C# in Godot, Godot 3.x, GDExtension/C++, editor plugins.
+**不适用于：** Godot 中的 C#、Godot 3.x、GDExtension/C++、编辑器插件。
 
 ## Naming Conventions
 

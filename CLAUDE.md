@@ -1,0 +1,109 @@
+# cuicuisha — AI VTuber 直播系统
+
+## 项目概述
+
+基于 Godot 4.6 的虚拟主播直播应用。核心管线：**LLM 对话生成 → Live2D 表情/动作控制 → 直播 UI 呈现**。
+
+- 引擎：Godot 4.6+，GL Compatibility 渲染
+- 主场景：`scene/LiveStream.tscn`
+- 分辨率：1920x1080，60 FPS
+
+## 目录结构
+
+```
+config/          # LLM Provider、模型密钥、VTuber 角色配置
+scene/           # Godot 场景文件（Entry / LiveStream / Vtuber）
+script/LLM/      # LLM 集成层（连接、消息、工具调用、Provider 管理）
+script/vtuber/   # VTuber 角色（基类、Live2D 控制、Function Calling 工具）
+script/livestream/ # 直播逻辑（弹幕源、本地模拟器、主场景控制器）
+addons/          # gd_cubism（Live2D）、godot_mcp（MCP 桥接）、gut（测试）
+assets/          # Live2D 模型、直播素材
+third_party/     # git 子模块（gd_cubism、live-scene）
+```
+
+## 架构
+
+### Autoload 单例
+
+| 名称 | 脚本 | 职责 |
+|------|------|------|
+| `LLM` | `script/LLM/llm_connect.gd` | 全局 LLM 连接管理，请求队列，流式/非流式，Function Calling |
+| `MCPGameBridge` | `addons/godot_mcp/game_bridge/mcp_game_bridge.gd` | 运行时 MCP 桥接（截图、调试输出、输入注入） |
+
+### 两阶段 LLM 管线
+
+```
+用户/弹幕输入 → VtuberCharacter.submit_chat_message()
+  ↓
+[阶段 1: 对话] BaseAICharacter.send_message()
+  → 对话 LLM 流式生成文本
+  → chunk_received 实时更新字幕
+  ↓
+[阶段 2: Live2D 控制] Live2DController.analyze_and_apply()
+  → 控制 LLM 分析对话内容
+  → Function Calling 调用工具（set_expression / set_motion / set_parameters）
+  → 执行于 GDCubismUserModel
+  ↓
+[presentation_completed] → UI 更新，处理队列中下一条弹幕
+```
+
+### 核心类
+
+| 类 | 脚本 | 职责 |
+|----|------|------|
+| `LLMConnect` | `script/LLM/llm_connect.gd` | API 客户端，HTTP 连接状态机，并发控制，工具自动执行 |
+| `ProviderManager` | `script/LLM/llm_provider.gd` | 多 Provider 注册，模型配置，API 密钥管理 |
+| `LLMMessage` | `script/LLM/llm_message.gd` | 消息数据，OpenAI 格式转换 |
+| `LLMTool` | `script/LLM/llm_tool.gd` | Function Calling 工具基类（子类实现 `execute()`） |
+| `LLMToolCall` | `script/LLM/llm_tool_call.gd` | LLM 返回的工具调用解析 |
+| `BaseAICharacter` | `script/vtuber/BaseCharacterLLM.gd` | AI 角色基类：对话历史、工具注册、上下文压缩、Provider 切换 |
+| `VtuberCharacter` | `script/vtuber/VtuberCharacter.gd` | VTuber 角色：两阶段管线协调、字幕呈现 |
+| `Live2DController` | `script/vtuber/Live2DController.gd` | 控制 LLM：分析对话 → 驱动 Live2D 表情/动作 |
+| `LiveStream` | `script/livestream/LiveStream.gd` | 直播主场景：弹幕渲染、礼物系统、优先级队列 |
+| `BarrageSource` | `script/livestream/BarrageSource.gd` | 弹幕事件源基类 |
+| `LocalSimulator` | `script/livestream/LocalSimulator.gd` | 本地弹幕模拟器（开发调试用） |
+
+### LLM Function Calling 工具
+
+| 工具 | 脚本 | 功能 |
+|------|------|------|
+| `SetExpressionTool` | `script/vtuber/tools/SetExpressionTool.gd` | 切换表情（exp_01 ~ exp_08） |
+| `SetMotionTool` | `script/vtuber/tools/SetMotionTool.gd` | 播放动作（Idle/默认组，优先级 0-3） |
+| `SetParametersTool` | `script/vtuber/tools/SetParametersTool.gd` | 微调 Live2D 参数（眼部、眉毛、嘴型、头部旋转） |
+
+### 直播事件优先级
+
+| 类型 | 优先级 | 说明 |
+|------|--------|------|
+| 玩家输入 | 30 | 最高优先 |
+| Super Chat | 20 | 付费消息 |
+| 普通弹幕 | 1 | 串行处理 |
+
+## 配置文件
+
+| 文件 | 用途 | 入库 |
+|------|------|------|
+| `config/model_setting.cfg` | Provider 注册、模型配置、默认值 | 是 |
+| `config/model_secrets.local.cfg` | API 密钥 | **否**（gitignore） |
+| `config/vtuber.cfg` | VTuber 角色设定、控制模型配置、系统提示词 | 是 |
+
+## 开发约束
+
+- **API 密钥**：绝对不提交 `config/model_secrets.local.cfg`，密钥仅存于本地
+- **Live2D 资源**：模型文件在 `assets/model3/`，通过 gd_cubism GDExtension 加载
+- **场景文件 (.tscn)**：结构复杂，优先使用 MCP 工具操作，避免手动编辑
+- **编辑器 vs 运行时**：`BaseAICharacter` 使用 `@tool`，`Engine.is_editor_hint()` 区分编辑器和运行时逻辑
+- **上下文压缩**：FIFO 删除最早消息（保留 system_prompt），以模型硬限制和角色软限制中较小值为准
+- **并发控制**：LLM 请求全局并发限制（默认 3），溢出进入优先级队列
+
+## 测试
+
+- 框架：GUT（`addons/gut/`）
+- 运行：`godot -d -s --path "$PWD" addons/gut/gut_cmdln.gd`
+- 测试目录：`test/unit/`、`test/integration/`
+
+## MCP
+
+- Godot MCP 插件（v2.17.0）已启用，WebSocket 端口 6550
+- Claude Code 通过 `.mcp.json` 配置连接
+- 使用前需 Godot 编辑器打开项目且插件已启用
