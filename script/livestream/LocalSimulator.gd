@@ -63,7 +63,6 @@ var _gift_ids: Array[String] = ["heart", "star", "gift_box", "rocket"]
 
 
 func _ready() -> void:
-	randomize()
 	_timer = Timer.new()
 	_timer.one_shot = true
 	_timer.timeout.connect(_on_timeout)

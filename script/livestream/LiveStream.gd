@@ -2,7 +2,7 @@ class_name LiveStream
 extends Control
 
 ## 直播主场景控制器。
-## 负责弹幕事件分发、UI 渲染编排、LLM 请求队列管理和 VTuber 交互。
+## 负责弹幕事件分发、UI 渲染编排和 VTuber 交互。
 ##
 ## 弹幕事件流：BarrageSource → _on_barrage_received → 按类型分发渲染 + 入队 LLM
 ## LLM 请求流：_enqueue_llm → 优先级排序 → _try_send_next_llm_message → VTuber 回调解锁队列
@@ -26,14 +26,12 @@ extends Control
 var gift_types: Dictionary = {}
 
 var affection_points: int = 0
-var _vtuber: Node = null
 var _llm_busy: bool = false
 # 按优先级降序排列的 LLM 请求队列，串行消费
 var _message_queue: Array[Dictionary] = []
 
 
 func _ready() -> void:
-	randomize()
 	_load_gift_config()
 	_init_vtuber()
 	_connect_signals()
@@ -49,11 +47,10 @@ func _notification(what: int) -> void:
 
 ## 绑定 VTuber 节点的表现完成和错误信号
 func _init_vtuber() -> void:
-	_vtuber = vtuber
-	if _vtuber.has_signal("presentation_completed"):
-		_vtuber.presentation_completed.connect(_on_vtuber_presentation_completed)
-	if _vtuber.has_signal("response_error"):
-		_vtuber.response_error.connect(_on_vtuber_response_error)
+	if vtuber.has_signal("presentation_completed"):
+		vtuber.presentation_completed.connect(_on_vtuber_presentation_completed)
+	if vtuber.has_signal("response_error"):
+		vtuber.response_error.connect(_on_vtuber_response_error)
 
 
 ## 连接 UI 按钮和弹幕源的信号
@@ -184,17 +181,17 @@ func _enqueue_llm(user: String, text: String, priority: int) -> void:
 ## 尝试发送队列中优先级最高的消息。
 ## 当 _llm_busy 为 true 时跳过，由 VTuber 回调解锁后再触发。
 func _try_send_next_llm_message() -> void:
-	if _llm_busy or _message_queue.is_empty() or _vtuber == null:
+	if _llm_busy or _message_queue.is_empty():
 		return
 	var item: Dictionary = _message_queue.pop_front()
 	_llm_busy = true
 	subtitle_area.text = "响应中...."
 	var content := "%s: %s" % [str(item.user), str(item.text)]
 	# 优先使用两阶段管线接口，回退到基础接口
-	if _vtuber.has_method("submit_chat_message"):
-		_vtuber.submit_chat_message(content, int(item.priority))
+	if vtuber.has_method("submit_chat_message"):
+		vtuber.submit_chat_message(content, int(item.priority))
 	else:
-		_vtuber.send_message(content, int(item.priority))
+		vtuber.send_message(content, int(item.priority))
 
 
 ## VTuber 表现完成回调：解锁队列、显示字幕、处理下一条消息。
@@ -222,18 +219,20 @@ func _show_anchor_text(text: String) -> void:
 	tween.tween_property(subtitle_area, "modulate:a", 1.0, 0.3)
 
 
-## 发送按钮回调：以玩家身份（优先级 30）发送弹幕
+## 发送按钮回调
 func _on_send_button_pressed() -> void:
-	var text := line_edit.text.strip_edges()
-	if text.is_empty():
-		return
-	line_edit.clear()
-	_on_barrage_received("我", text, {"type": "player", "priority": 30})
+	_submit_player_message(line_edit.text)
 
 
-## 输入框回车回调：同发送按钮逻辑
+## 输入框回车回调
 func _on_line_edit_text_submitted(new_text: String) -> void:
-	var text := new_text.strip_edges()
+	_submit_player_message(new_text)
+
+
+## 以玩家身份（优先级 30）提交弹幕，清空输入框。
+## [param raw_text] 原始输入文本
+func _submit_player_message(raw_text: String) -> void:
+	var text := raw_text.strip_edges()
 	if text.is_empty():
 		return
 	line_edit.clear()
