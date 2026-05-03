@@ -35,7 +35,7 @@ var last_prompt_tokens: int = 0
 var _tools: Array[LLMTool] = []
 
 ## 当前活跃的请求引用，同一角色同时只有一个。
-var _current_request: LLMConnect.LLMRequest = null
+var _current_request: LLMRequest = null
 
 ## LLMConnect autoload 单例引用，在 _ready 中从场景树获取。
 var _llm: LLMConnect = null
@@ -129,13 +129,13 @@ func send_message(content: String, priority: int = 0) -> void:
 	var dicts: Array = []
 	for msg: LLMMessage in history:
 		dicts.append(msg.to_openai_dict())
-	# 打印发送给 LLM 的上下文
-		if debug_log:
-			print("[对话LLM] 发送上下文:")
-			for d: Dictionary in dicts:
-				var msg_role: String = str(d.get("role", "?"))
-				var msg_text: String = str(d.get("content", ""))
-				print("  [%s] %s" % [msg_role, msg_text])
+	# 打印发送给 LLM 的上下文（仅一次）
+	if debug_log:
+		print("[对话LLM] 发送上下文:")
+		for d: Dictionary in dicts:
+			var msg_role: String = str(d.get("role", "?"))
+			var msg_text: String = str(d.get("content", ""))
+			print("  [%s] %s" % [msg_role, msg_text])
 	_current_request = _llm.start_chat(dicts, _on_chunk, _on_complete, _on_error, priority, _tools, _provider, _model)
 
 
@@ -170,26 +170,21 @@ func _on_error(msg: String) -> void:
 ## 以当前 model 的 max_context 和角色软限制中较小值为准。当硬限制比软限制更严格时输出警告。
 ## 子类可重写实现高级压缩策略（如摘要压缩）。
 func compress_history() -> void:
-	# 获取当前 model 的硬限制
-	var model_max: int = max_context_length
+	var effective_limit: int = max_context_length
 
-	# 如果 provider/model 已选且有效，使用其 max_context 作为硬限制
+	# 如果 provider/model 已选且有效，取模型硬限制和角色软限制中较小值
 	if _provider and _model:
 		var modelconfig: ProviderManager.ModelConfig = _llm.providers.get_model_config(_provider, _model)
 		if modelconfig != null:
-			model_max = modelconfig.max_context
+			effective_limit = mini(max_context_length, modelconfig.max_context)
+			if modelconfig.max_context < max_context_length:
+				push_warning("角色 %s 软限制 (%d) 超出模型硬限制 (%d)，以模型硬限制为准" % [name, max_context_length, modelconfig.max_context])
 		else:
 			push_warning("当前 provider '%s' 和模型 '%s' 无法获取配置，使用角色软限制作为硬限制" % [_provider, _model])
 
-	# 以角色软限制和模型硬限制中较小值为准进行压缩
-	var effective_limit: int = mini(max_context_length, model_max)
-
-	# 模型硬限制比角色软限制更严格时警告
-	if model_max < max_context_length:
-		push_warning("角色 %s 软限制 (%d) 超出模型硬限制 (%d)，以模型硬限制为准" % [name, max_context_length, model_max])
 	if last_prompt_tokens <= effective_limit:
 		return
-		
+
 	# FIFO：从 index 1 开始删除（保留 index 0 的 system_prompt）
 	while history.size() > 1 and last_prompt_tokens > effective_limit:
 		history.remove_at(1)
