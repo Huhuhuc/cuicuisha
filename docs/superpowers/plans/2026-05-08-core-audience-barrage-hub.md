@@ -43,6 +43,16 @@
 - 新增文档注释使用 Godot `##` 形式，注释内容使用中文。
 - `CoreAudienceCharacter` 必须继承 `BaseAICharacter`，不能继承 `BarrageSource`。
 
+## Skill 使用指引
+
+执行代理在以下任务中**必须**调用对应 Skill：
+
+| 任务 | Skill | 用途 |
+|------|-------|------|
+| 任务 2、3、4 | `godot-gdscript-guide` | 编写 GDScript 前读取命名、类型、信号、反模式规范 |
+| 任务 5 | `godot-interactive` | 场景操作通过 MCP 完成，避免手动编辑 .tscn |
+| 任务 6 | `godot-interactive` | 运行项目、获取调试输出 |
+
 ---
 
 ### 任务 1：新增核心观众配置
@@ -232,9 +242,12 @@ func _ready() -> void:
 	if Engine.is_editor_hint():
 		return
 	_load_config()
+	# 保存配置值，因为 super._ready() 会用全局默认值覆盖 _provider/_model
+	var cfg_provider := _provider
+	var cfg_model := _model
 	super._ready()
-	if _provider != "" and _model != "":
-		switch_provider(_provider, _model)
+	if cfg_provider != "" and cfg_model != "":
+		switch_provider(cfg_provider, cfg_model)
 	_setup_cooldown_timer()
 
 
@@ -306,10 +319,13 @@ func _generate_from_prompt(prompt: String) -> void:
 
 
 func _on_cooldown_timeout() -> void:
-	if _state != AudienceState.COOLDOWN:
-		return
-	_state = AudienceState.IDLE
-	_generate_from_prompt("请根据刚才主播的回复，继续发一条自然、简短的弹幕。")
+	match _state:
+		AudienceState.COOLDOWN:
+			_state = AudienceState.IDLE
+			_generate_from_prompt("请根据刚才主播的回复，继续发一条自然、简短的弹幕。")
+		AudienceState.ERROR_BACKOFF:
+			_state = AudienceState.IDLE
+			_generate_from_prompt(_initial_message)
 
 
 func _on_complete(full_text: String, finish_reason: String, usage: Dictionary) -> void:
@@ -456,6 +472,7 @@ func _on_barrage_received(user: String, text: String, metadata: Dictionary) -> v
 			_render_sc(user, text, int(metadata.get("amount", 0)))
 			_render_chat_line(user, text, Color(1.0, 0.85, 0.25))
 			_spawn_danmaku(text, Color(1.0, 0.85, 0.25))
+			_add_affection(int(metadata.get("amount", 0)) / 10)
 		"gift":
 			_render_gift(user, str(metadata.get("gift_id", text)))
 		"player":
@@ -515,63 +532,92 @@ git commit -m "feat: route livestream through barrage hub"
 
 ---
 
-### 任务 5：接线 LiveStream 场景
+### 任务 5：接线 LiveStream 场景（MCP 操作）
+
+> **Skill：** 执行前调用 `godot-interactive` 获取 MCP 工具使用指引。
+> **前提：** Godot 编辑器已打开项目，MCP 插件已启用，WebSocket 端口 6550 可连。
 
 **文件：**
 - 修改：`scene/LiveStream.tscn`
 
-- [ ] **步骤 1：新增外部脚本资源**
+- [ ] **步骤 1：通过 MCP 添加 Barrage 容器节点**
 
-在 `scene/LiveStream.tscn` 现有脚本资源附近加入：
+使用 MCP 工具在 `scene/LiveStream.tscn` 的根节点下添加 BarrageHub 节点：
 
-```ini
-[ext_resource type="Script" path="res://script/livestream/BarrageHub.gd" id="4_barrage_hub"]
-[ext_resource type="Script" path="res://script/audience/CoreAudienceCharacter.gd" id="5_core_audience"]
+```
+mcp__godot__add_node(
+  projectPath = "<project_path>",
+  scenePath = "scene/LiveStream.tscn",
+  parentNodePath = "root",
+  nodeType = "Node",
+  nodeName = "Barrage",
+  properties = { "unique_name_in_owner": true }
+)
 ```
 
-如果场景头部存在 `load_steps`，将其数值增加 `2`。如果头部没有 `load_steps`，不要手动新增。
+- [ ] **步骤 2：通过 MCP 挂载 BarrageHub 脚本**
 
-- [ ] **步骤 2：将根级本地模拟器替换为 Barrage 容器**
+在 Godot 编辑器中为 `Barrage` 节点设置脚本 `res://script/livestream/BarrageHub.gd`。
 
-将：
+- [ ] **步骤 3：通过 MCP 将本地模拟器移入 Barrage**
 
-```ini
-[node name="本地模拟器" type="Node" parent="." unique_id=1072561377]
-unique_name_in_owner = true
-script = ExtResource("2_simulator")
+将场景中已有的 `本地模拟器` 节点移动为 `Barrage` 的子节点。如果 MCP 不支持移动节点，则：
+1. 删除原 `本地模拟器` 节点
+2. 在 `Barrage` 下重新添加同名节点并挂载 `res://script/livestream/LocalSimulator.gd`
+
+```
+mcp__godot__add_node(
+  projectPath = "<project_path>",
+  scenePath = "scene/LiveStream.tscn",
+  parentNodePath = "root/Barrage",
+  nodeType = "Node",
+  nodeName = "本地模拟器",
+  properties = { "script": "res://script/livestream/LocalSimulator.gd" }
+)
 ```
 
-替换为：
+- [ ] **步骤 4：通过 MCP 添加核心观众节点**
 
-```ini
-[node name="Barrage" type="Node" parent="." unique_id=1072561377]
-unique_name_in_owner = true
-script = ExtResource("4_barrage_hub")
-
-[node name="本地模拟器" type="Node" parent="Barrage"]
-script = ExtResource("2_simulator")
-
-[node name="核心观众" type="Control" parent="Barrage"]
-script = ExtResource("5_core_audience")
-config_path = "res://config/audience.cfg"
+```
+mcp__godot__add_node(
+  projectPath = "<project_path>",
+  scenePath = "scene/LiveStream.tscn",
+  parentNodePath = "root/Barrage",
+  nodeType = "Control",
+  nodeName = "核心观众",
+  properties = {
+    "script": "res://script/audience/CoreAudienceCharacter.gd",
+    "config_path": "res://config/audience.cfg"
+  }
+)
 ```
 
-- [ ] **步骤 3：检查场景引用**
+注意：`CoreAudienceCharacter` 继承 `BaseAICharacter` → `Control`，所以节点类型必须是 `Control`。
+
+- [ ] **步骤 5：通过 MCP 保存场景**
+
+```
+mcp__godot__save_scene(
+  projectPath = "<project_path>",
+  scenePath = "scene/LiveStream.tscn"
+)
+```
+
+- [ ] **步骤 6：检查场景引用**
 
 运行：
 
 ```bash
-rg -n 'Barrage|本地模拟器|核心观众|BarrageHub|CoreAudienceCharacter|4_barrage_hub|5_core_audience' scene/LiveStream.tscn
+rg -n 'Barrage|本地模拟器|核心观众|BarrageHub|CoreAudienceCharacter' scene/LiveStream.tscn
 ```
 
 预期：
 
 - 输出包含 `name="Barrage"`。
-- 输出包含 `name="本地模拟器"`。
-- 输出包含 `name="核心观众"`。
-- 输出包含两个新增外部资源 ID。
+- 输出包含 `name="本地模拟器"` 且 parent 为 `Barrage`。
+- 输出包含 `name="核心观众"` 且 parent 为 `Barrage`。
 
-- [ ] **步骤 4：用 headless Godot 打开工程检查解析**
+- [ ] **步骤 7：用 headless Godot 打开工程检查解析**
 
 运行：
 
@@ -584,7 +630,7 @@ rg -n 'Barrage|本地模拟器|核心观众|BarrageHub|CoreAudienceCharacter|4_b
 - 退出码为 `0`。
 - 没有指向 `scene/LiveStream.tscn`、`BarrageHub.gd`、`CoreAudienceCharacter.gd` 的解析错误。
 
-- [ ] **步骤 5：提交**
+- [ ] **步骤 8：提交**
 
 ```bash
 git add scene/LiveStream.tscn

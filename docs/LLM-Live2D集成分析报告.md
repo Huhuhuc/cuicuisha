@@ -60,28 +60,28 @@ Vtuber (Node2D, VtuberCharacter.gd)
 
 ```
 用户输入 (LineEdit)
-    |
-    v
+	|
+	v
 VtuberCharacter.send_message()
-    |
-    v
+	|
+	v
 BaseAICharacter -> history 压缩 -> LLMConnect.start_chat()
-    |
-    v
+	|
+	v
 LLMRequest 状态机 (CONNECTING -> REQUESTING -> READING)
-    |
-    v
+	|
+	v
 SSE 流式解析 (_parse_sse_buffer)
-    |
-    +-- delta.content -> _on_chunk -> chunk_received signal
-    |                                      |
-    |                                      v
-    |                               Label.text += delta  (仅文本显示)
-    |
-    +-- delta.tool_calls -> _accumulate_tool_calls -> _execute_tool_calls
-                                                         |
-                                                         v
-                                                   重入发起新请求
+	|
+	+-- delta.content -> _on_chunk -> chunk_received signal
+	|                                      |
+	|                                      v
+	|                               Label.text += delta  (仅文本显示)
+	|
+	+-- delta.tool_calls -> _accumulate_tool_calls -> _execute_tool_calls
+														 |
+														 v
+												   重入发起新请求
 ```
 
 ### 2.2 缺失环节
@@ -258,53 +258,53 @@ LLM 通过工具调用主动切换表情和动作，需要：
 ```gdscript
 ## SetExpressionTool — 让 LLM 控制表情
 class SetExpressionTool extends LLMTool:
-    var _model: GDCubismUserModel
+	var _model: GDCubismUserModel
 
-    func _init(model: GDCubismUserModel):
-        name = "set_expression"
-        description = "切换角色表情"
-        parameters = {
-            "type": "object",
-            "properties": {
-                "expression_id": {
-                    "type": "string",
-                    "description": "表情名称，如 happy、angry、sad"
-                }
-            },
-            "required": ["expression_id"]
-        }
-        _model = model
+	func _init(model: GDCubismUserModel):
+		name = "set_expression"
+		description = "切换角色表情"
+		parameters = {
+			"type": "object",
+			"properties": {
+				"expression_id": {
+					"type": "string",
+					"description": "表情名称，如 happy、angry、sad"
+				}
+			},
+			"required": ["expression_id"]
+		}
+		_model = model
 
-    func execute(args: Dictionary) -> String:
-        var id = args.get("expression_id", "")
-        _model.start_expression(id)
-        return "表情已切换为: %s" % id
+	func execute(args: Dictionary) -> String:
+		var id = args.get("expression_id", "")
+		_model.start_expression(id)
+		return "表情已切换为: %s" % id
 
 
 ## SetMotionTool — 让 LLM 控制动作
 class SetMotionTool extends LLMTool:
-    var _model: GDCubismUserModel
+	var _model: GDCubismUserModel
 
-    func _init(model: GDCubismUserModel):
-        name = "set_motion"
-        description = "播放角色动作"
-        parameters = {
-            "type": "object",
-            "properties": {
-                "group": {"type": "string", "description": "动作组名"},
-                "no": {"type": "integer", "description": "动作编号"},
-                "priority": {"type": "integer", "description": "优先级 0-3"}
-            },
-            "required": ["group", "no"]
-        }
-        _model = model
+	func _init(model: GDCubismUserModel):
+		name = "set_motion"
+		description = "播放角色动作"
+		parameters = {
+			"type": "object",
+			"properties": {
+				"group": {"type": "string", "description": "动作组名"},
+				"no": {"type": "integer", "description": "动作编号"},
+				"priority": {"type": "integer", "description": "优先级 0-3"}
+			},
+			"required": ["group", "no"]
+		}
+		_model = model
 
-    func execute(args: Dictionary) -> String:
-        var group = args.get("group", "idle")
-        var no = int(args.get("no", 0))
-        var pri = int(args.get("priority", 2))
-        _model.start_motion(group, no, pri)
-        return "动作已播放: %s/%d" % [group, no]
+	func execute(args: Dictionary) -> String:
+		var group = args.get("group", "idle")
+		var no = int(args.get("no", 0))
+		var pri = int(args.get("priority", 2))
+		_model.start_motion(group, no, pri)
+		return "动作已播放: %s/%d" % [group, no]
 ```
 
 #### system_prompt 配置
@@ -342,11 +342,11 @@ LLM 回复: "你好呀~ [emotion:happy][motion:wave]"
 
 ```gdscript
 func _on_cubism_process(model: GDCubismUserModel, delta: float):
-    var m = spectrum.get_magnitude_for_frequency_range(0, 3200).length()
-    var v = clamp((60.0 + linear_to_db(m)) / 60.0, 0.0, 1.0)
-    param_mouth.value = max(param_mouth.value - 0.2, 0.0)
-    if v > 0.1:
-        param_mouth.value = 1.0
+	var m = spectrum.get_magnitude_for_frequency_range(0, 3200).length()
+	var v = clamp((60.0 + linear_to_db(m)) / 60.0, 0.0, 1.0)
+	param_mouth.value = max(param_mouth.value - 0.2, 0.0)
+	if v > 0.1:
+		param_mouth.value = 1.0
 ```
 
 ---
@@ -355,32 +355,32 @@ func _on_cubism_process(model: GDCubismUserModel, delta: float):
 
 ```
 用户输入 (LineEdit)
-    |
-    v
+	|
+	v
 VtuberCharacter.send_message()
-    |
-    v
+	|
+	v
 BaseAICharacter -> LLMConnect.start_chat()
-    |
-    v
+	|
+	v
 LLMRequest SSE 流式解析
-    |
-    +-- delta.content -> chunk_received signal
-    |                       |
-    |                       v
-    |                  Label.text += delta (文本显示)
-    |
-    +-- delta.tool_calls -> execute()
-                              |
-                              +-- set_expression("happy")
-                              |       |
-                              |       v
-                              |   model.start_expression("happy")
-                              |
-                              +-- set_motion("wave", 0, 3)
-                                      |
-                                      v
-                                  model.start_motion("wave", 0, FORCE)
+	|
+	+-- delta.content -> chunk_received signal
+	|                       |
+	|                       v
+	|                  Label.text += delta (文本显示)
+	|
+	+-- delta.tool_calls -> execute()
+							  |
+							  +-- set_expression("happy")
+							  |       |
+							  |       v
+							  |   model.start_expression("happy")
+							  |
+							  +-- set_motion("wave", 0, 3)
+									  |
+									  v
+								  model.start_motion("wave", 0, FORCE)
 
 [独立运行]
 GDCubismEffectBreath    -> 自动呼吸
