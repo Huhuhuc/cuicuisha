@@ -1,58 +1,58 @@
-# Core Audience BarrageHub Implementation Plan
+# 核心观众 BarrageHub 实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **给执行代理的要求：** 必须使用 `superpowers:subagent-driven-development`（推荐）或 `superpowers:executing-plans` 按任务执行。本计划使用复选框（`- [ ]`）追踪进度。
 
-**Goal:** Add a BarrageHub node that owns both the local simulated barrage source and one LLM-driven core audience character, so the streamer only replies to the core audience and player input.
+**目标：** 新增 `BarrageHub` 弹幕域节点，统一管理本地模拟弹幕源和一个 LLM 驱动的核心观众角色，使主播只回复核心观众与玩家输入。
 
-**Architecture:** `BarrageHub` is a lightweight livestream-domain coordinator under `LiveStream.tscn`. `LocalSimulator` remains a non-AI `BarrageSource`; `CoreAudienceCharacter` inherits `BaseAICharacter` and emits barrage events after its LLM completes. `LiveStream` connects only to `BarrageHub`, renders all barrage events, and only enqueues streamer LLM replies for `core_viewer` and `player`.
+**架构：** `BarrageHub` 是 `LiveStream.tscn` 下的轻量编排节点，负责汇聚子级弹幕生产者。`LocalSimulator` 仍是非 AI 的 `BarrageSource`，`CoreAudienceCharacter` 继承 `BaseAICharacter`，复用现有 LLM、Provider、history 与上下文压缩能力。`LiveStream` 只连接 `BarrageHub`，渲染所有弹幕，但只把 `core_viewer` 和 `player` 入队给主播 LLM。
 
-**Tech Stack:** Godot 4.6 GDScript, existing `BaseCharacterLLM.gd`, existing `LLMConnect` autoload, Godot text scene files, headless Godot validation. Per user instruction, this plan does not add GUT tests.
-
----
-
-## File Structure
-
-- Create: `config/audience.cfg`
-  - Runtime configuration for the single core audience character.
-- Create: `script/livestream/BarrageHub.gd`
-  - Connects child barrage producers and forwards their events.
-  - Starts/stops producers that expose `start()` / `stop()`.
-  - Broadcasts streamer replies to children with `receive_anchor_reply()`.
-- Create: `script/audience/CoreAudienceCharacter.gd`
-  - Inherits `res://script/vtuber/BaseCharacterLLM.gd`.
-  - Loads `config/audience.cfg`.
-  - Generates one core viewer barrage message per LLM completion.
-  - Maintains a small runtime state machine to prevent high-frequency recursion.
-- Modify: `script/livestream/LiveStream.gd`
-  - Replace direct `LocalSimulator` dependency with `BarrageHub`.
-  - Route streamer replies back to `BarrageHub`.
-  - Only enqueue LLM replies for `core_viewer` and `player`.
-  - Remove affection logic from active flow; keep UI fields if scene cleanup is not part of this task.
-- Modify: `scene/LiveStream.tscn`
-  - Add `BarrageHub` as `%Barrage`.
-  - Move/represent `LocalSimulator` as a child of `%Barrage`.
-  - Add `CoreAudienceCharacter` as a child of `%Barrage`.
-  - Add external resources for new scripts.
-
-## Constraints
-
-- Do not add GUT tests.
-- Do not refactor `BaseCharacterLLM.gd`.
-- Do not change `LLMConnect`, `LLMRequest`, or Provider loading.
-- Do not remove existing user or generated uncommitted changes unless explicitly requested.
-- Use Chinese doxygen-style Godot doc comments (`##`) for new documented members.
-- Keep `CoreAudienceCharacter` as a `BaseAICharacter` subclass, not a `BarrageSource` subclass.
+**技术栈：** Godot 4.6 GDScript、现有 `BaseCharacterLLM.gd`、现有 `LLMConnect` Autoload、Godot 文本场景文件、Godot headless 解析校验。按学长要求，本计划不添加 GUT 测试。
 
 ---
 
-### Task 1: Add Core Audience Configuration
+## 文件结构
 
-**Files:**
-- Create: `config/audience.cfg`
+- 新建：`config/audience.cfg`
+  - 单个核心观众的运行配置。
+- 新建：`script/livestream/BarrageHub.gd`
+  - 连接子级弹幕生产者并转发事件。
+  - 启动/停止暴露 `start()` / `stop()` 的子级。
+  - 将主播回复广播给暴露 `receive_anchor_reply()` 的子级。
+- 新建：`script/audience/CoreAudienceCharacter.gd`
+  - 继承 `res://script/vtuber/BaseCharacterLLM.gd`。
+  - 加载 `config/audience.cfg`。
+  - LLM 完成后生成一条核心观众弹幕。
+  - 使用运行期状态机避免高频递归。
+- 修改：`script/livestream/LiveStream.gd`
+  - 用 `BarrageHub` 替代对 `LocalSimulator` 的直接依赖。
+  - 主播回复完成后回传给 `BarrageHub`。
+  - 只有 `core_viewer` 和 `player` 触发主播 LLM。
+  - 好感度逻辑不参与本功能；若不做场景清理，可保留 UI 字段。
+- 修改：`scene/LiveStream.tscn`
+  - 新增 `%Barrage` 节点并挂载 `BarrageHub.gd`。
+  - 将 `LocalSimulator` 放到 `%Barrage` 下。
+  - 将 `CoreAudienceCharacter` 放到 `%Barrage` 下。
+  - 增加新脚本的 `ext_resource`。
 
-- [ ] **Step 1: Create `config/audience.cfg`**
+## 约束
 
-Add this exact file:
+- 不添加 GUT 测试。
+- 不重构 `BaseCharacterLLM.gd`。
+- 不修改 `LLMConnect`、`LLMRequest` 或 Provider 加载逻辑。
+- 不回滚或清理现有未提交改动，除非学长明确要求。
+- 新增文档注释使用 Godot `##` 形式，注释内容使用中文。
+- `CoreAudienceCharacter` 必须继承 `BaseAICharacter`，不能继承 `BarrageSource`。
+
+---
+
+### 任务 1：新增核心观众配置
+
+**文件：**
+- 新建：`config/audience.cfg`
+
+- [ ] **步骤 1：创建 `config/audience.cfg`**
+
+写入完整内容：
 
 ```ini
 [core_viewer]
@@ -72,20 +72,20 @@ initial_message="直播刚开始，请你作为核心观众发出第一条自然
 reply_prefix="主播刚才回复你："
 ```
 
-- [ ] **Step 2: Verify config file is readable**
+- [ ] **步骤 2：确认配置可读且不含密钥**
 
-Run:
+运行：
 
 ```bash
 sed -n '1,120p' config/audience.cfg
 ```
 
-Expected:
+预期：
 
-- Output contains `[core_viewer]`, `[prompt]`, and `[seed]`.
-- No API key or secret appears in the file.
+- 输出包含 `[core_viewer]`、`[prompt]`、`[seed]`。
+- 文件中没有 API key、token 或其他密钥。
 
-- [ ] **Step 3: Commit**
+- [ ] **步骤 3：提交**
 
 ```bash
 git add config/audience.cfg
@@ -94,14 +94,14 @@ git commit -m "feat: add core audience config"
 
 ---
 
-### Task 2: Add BarrageHub
+### 任务 2：新增 BarrageHub
 
-**Files:**
-- Create: `script/livestream/BarrageHub.gd`
+**文件：**
+- 新建：`script/livestream/BarrageHub.gd`
 
-- [ ] **Step 1: Create `script/livestream/BarrageHub.gd`**
+- [ ] **步骤 1：创建 `script/livestream/BarrageHub.gd`**
 
-Add this exact file:
+写入完整内容：
 
 ```gdscript
 class_name BarrageHub
@@ -153,20 +153,20 @@ func _on_child_barrage_received(user: String, text: String, metadata: Dictionary
 	barrage_received.emit(user, text, metadata)
 ```
 
-- [ ] **Step 2: Parse-check the script**
+- [ ] **步骤 2：执行脚本解析校验**
 
-Run:
+运行：
 
 ```bash
 /Applications/Godot.app/Contents/MacOS/Godot --headless --path . --check-only --script res://script/livestream/BarrageHub.gd
 ```
 
-Expected:
+预期：
 
-- Exit code `0`.
-- No parse errors for `BarrageHub.gd`.
+- 退出码为 `0`。
+- `BarrageHub.gd` 没有解析错误。
 
-- [ ] **Step 3: Commit**
+- [ ] **步骤 3：提交**
 
 ```bash
 git add script/livestream/BarrageHub.gd
@@ -175,22 +175,22 @@ git commit -m "feat: add barrage hub"
 
 ---
 
-### Task 3: Add CoreAudienceCharacter
+### 任务 3：新增 CoreAudienceCharacter
 
-**Files:**
-- Create: `script/audience/CoreAudienceCharacter.gd`
+**文件：**
+- 新建：`script/audience/CoreAudienceCharacter.gd`
 
-- [ ] **Step 1: Create the audience script directory**
+- [ ] **步骤 1：创建目录**
 
-Run:
+运行：
 
 ```bash
 mkdir -p script/audience
 ```
 
-- [ ] **Step 2: Create `script/audience/CoreAudienceCharacter.gd`**
+- [ ] **步骤 2：创建 `script/audience/CoreAudienceCharacter.gd`**
 
-Add this exact file:
+写入完整内容：
 
 ```gdscript
 class_name CoreAudienceCharacter
@@ -357,20 +357,20 @@ func _trim_runtime_memory() -> void:
 			history_str.append(msg._to_string())
 ```
 
-- [ ] **Step 3: Parse-check the script**
+- [ ] **步骤 3：执行脚本解析校验**
 
-Run:
+运行：
 
 ```bash
 /Applications/Godot.app/Contents/MacOS/Godot --headless --path . --check-only --script res://script/audience/CoreAudienceCharacter.gd
 ```
 
-Expected:
+预期：
 
-- Exit code `0`.
-- No parse errors for `CoreAudienceCharacter.gd`.
+- 退出码为 `0`。
+- `CoreAudienceCharacter.gd` 没有解析错误。
 
-- [ ] **Step 4: Commit**
+- [ ] **步骤 4：提交**
 
 ```bash
 git add script/audience/CoreAudienceCharacter.gd
@@ -379,72 +379,72 @@ git commit -m "feat: add core audience character"
 
 ---
 
-### Task 4: Route LiveStream Through BarrageHub
+### 任务 4：让 LiveStream 通过 BarrageHub 接收弹幕
 
-**Files:**
-- Modify: `script/livestream/LiveStream.gd`
+**文件：**
+- 修改：`script/livestream/LiveStream.gd`
 
-- [ ] **Step 1: Replace the simulator reference with a BarrageHub reference**
+- [ ] **步骤 1：替换本地模拟器引用**
 
-In `script/livestream/LiveStream.gd`, replace:
+在 `script/livestream/LiveStream.gd` 中，将：
 
 ```gdscript
 @onready var simulator: LocalSimulator = %本地模拟器
 ```
 
-with:
+替换为：
 
 ```gdscript
 @onready var barrage: BarrageHub = %Barrage
 ```
 
-- [ ] **Step 2: Update `_ready()` to start the hub**
+- [ ] **步骤 2：更新 `_ready()`，启动 BarrageHub**
 
-Replace:
+将：
 
 ```gdscript
 	simulator.start()
 ```
 
-with:
+替换为：
 
 ```gdscript
 	barrage.start()
 ```
 
-- [ ] **Step 3: Update `_notification()` to stop the hub**
+- [ ] **步骤 3：更新 `_notification()`，停止 BarrageHub**
 
-Replace:
+将：
 
 ```gdscript
 	if what == NOTIFICATION_PREDELETE and simulator != null:
 		simulator.stop()
 ```
 
-with:
+替换为：
 
 ```gdscript
 	if what == NOTIFICATION_PREDELETE and barrage != null:
 		barrage.stop()
 ```
 
-- [ ] **Step 4: Update signal connection**
+- [ ] **步骤 4：更新信号连接**
 
-Replace:
+将：
 
 ```gdscript
 	simulator.barrage_received.connect(_on_barrage_received)
 ```
 
-with:
+替换为：
 
 ```gdscript
 	barrage.barrage_received.connect(_on_barrage_received)
 ```
 
-- [ ] **Step 5: Restrict which barrage events trigger the streamer LLM**
+- [ ] **步骤 5：限制触发主播 LLM 的事件类型**
 
-Replace the whole `_on_barrage_received()` method with:
+将整个 `_on_barrage_received()` 方法替换为：
 
 ```gdscript
 ## 弹幕事件分发入口。根据 metadata.type 分流到对应的渲染和入队逻辑。
@@ -471,9 +471,9 @@ func _on_barrage_received(user: String, text: String, metadata: Dictionary) -> v
 			_spawn_danmaku(text, Color.WHITE)
 ```
 
-- [ ] **Step 6: Notify BarrageHub when streamer presentation completes**
+- [ ] **步骤 6：主播表现完成后通知 BarrageHub**
 
-Replace:
+将：
 
 ```gdscript
 func _on_vtuber_presentation_completed(full_text: String) -> void:
@@ -482,7 +482,7 @@ func _on_vtuber_presentation_completed(full_text: String) -> void:
 	_try_send_next_llm_message()
 ```
 
-with:
+替换为：
 
 ```gdscript
 func _on_vtuber_presentation_completed(full_text: String) -> void:
@@ -493,20 +493,20 @@ func _on_vtuber_presentation_completed(full_text: String) -> void:
 	_try_send_next_llm_message()
 ```
 
-- [ ] **Step 7: Parse-check `LiveStream.gd`**
+- [ ] **步骤 7：执行脚本解析校验**
 
-Run:
+运行：
 
 ```bash
 /Applications/Godot.app/Contents/MacOS/Godot --headless --path . --check-only --script res://script/livestream/LiveStream.gd
 ```
 
-Expected:
+预期：
 
-- Exit code `0`.
-- No parse errors for `LiveStream.gd`.
+- 退出码为 `0`。
+- `LiveStream.gd` 没有解析错误。
 
-- [ ] **Step 8: Commit**
+- [ ] **步骤 8：提交**
 
 ```bash
 git add script/livestream/LiveStream.gd
@@ -515,25 +515,25 @@ git commit -m "feat: route livestream through barrage hub"
 
 ---
 
-### Task 5: Wire LiveStream Scene
+### 任务 5：接线 LiveStream 场景
 
-**Files:**
-- Modify: `scene/LiveStream.tscn`
+**文件：**
+- 修改：`scene/LiveStream.tscn`
 
-- [ ] **Step 1: Add external script resources**
+- [ ] **步骤 1：新增外部脚本资源**
 
-In `scene/LiveStream.tscn`, add these external resources near the existing script resources:
+在 `scene/LiveStream.tscn` 现有脚本资源附近加入：
 
 ```ini
 [ext_resource type="Script" path="res://script/livestream/BarrageHub.gd" id="4_barrage_hub"]
 [ext_resource type="Script" path="res://script/audience/CoreAudienceCharacter.gd" id="5_core_audience"]
 ```
 
-If the scene header has `load_steps`, increase it by `2`. If the header does not include `load_steps`, do not add it manually.
+如果场景头部存在 `load_steps`，将其数值增加 `2`。如果头部没有 `load_steps`，不要手动新增。
 
-- [ ] **Step 2: Replace the root-level local simulator node with a Barrage container**
+- [ ] **步骤 2：将根级本地模拟器替换为 Barrage 容器**
 
-Replace this node:
+将：
 
 ```ini
 [node name="本地模拟器" type="Node" parent="." unique_id=1072561377]
@@ -541,7 +541,7 @@ unique_name_in_owner = true
 script = ExtResource("2_simulator")
 ```
 
-with:
+替换为：
 
 ```ini
 [node name="Barrage" type="Node" parent="." unique_id=1072561377]
@@ -556,35 +556,35 @@ script = ExtResource("5_core_audience")
 config_path = "res://config/audience.cfg"
 ```
 
-- [ ] **Step 3: Validate scene references**
+- [ ] **步骤 3：检查场景引用**
 
-Run:
+运行：
 
 ```bash
 rg -n 'Barrage|本地模拟器|核心观众|BarrageHub|CoreAudienceCharacter|4_barrage_hub|5_core_audience' scene/LiveStream.tscn
 ```
 
-Expected:
+预期：
 
-- Output contains `name="Barrage"`.
-- Output contains `name="本地模拟器"`.
-- Output contains `name="核心观众"`.
-- Output contains both new external resource IDs.
+- 输出包含 `name="Barrage"`。
+- 输出包含 `name="本地模拟器"`。
+- 输出包含 `name="核心观众"`。
+- 输出包含两个新增外部资源 ID。
 
-- [ ] **Step 4: Open/check scene in headless Godot**
+- [ ] **步骤 4：用 headless Godot 打开工程检查解析**
 
-Run:
+运行：
 
 ```bash
 /Applications/Godot.app/Contents/MacOS/Godot --headless --path . --quit
 ```
 
-Expected:
+预期：
 
-- Exit code `0`.
-- No parse error referencing `scene/LiveStream.tscn`, `BarrageHub.gd`, or `CoreAudienceCharacter.gd`.
+- 退出码为 `0`。
+- 没有指向 `scene/LiveStream.tscn`、`BarrageHub.gd`、`CoreAudienceCharacter.gd` 的解析错误。
 
-- [ ] **Step 5: Commit**
+- [ ] **步骤 5：提交**
 
 ```bash
 git add scene/LiveStream.tscn
@@ -593,74 +593,74 @@ git commit -m "feat: wire core audience into livestream scene"
 
 ---
 
-### Task 6: Manual Runtime Verification
+### 任务 6：手动运行验收
 
-**Files:**
-- No file changes expected.
+**文件：**
+- 本任务预期不修改文件。
 
-- [ ] **Step 1: Confirm branch and working tree**
+- [ ] **步骤 1：确认分支与工作区**
 
-Run:
+运行：
 
 ```bash
 git status --short --branch
 ```
 
-Expected:
+预期：
 
-- Current branch is `dev-lagsli`.
-- Only expected pre-existing unrelated local modifications remain.
-- No unstaged changes from Tasks 1-5 remain.
+- 当前分支是 `dev-lagsli`。
+- 只剩预期内的既有无关本地改动。
+- 任务 1 到任务 5 的实现改动都已提交。
 
-- [ ] **Step 2: Run the main scene manually**
+- [ ] **步骤 2：手动运行主场景**
 
-Run:
+运行：
 
 ```bash
 /Applications/Godot.app/Contents/MacOS/Godot --path .
 ```
 
-Expected manual observations:
+预期人工观测：
 
-- The livestream scene opens.
-- Background local barrage still appears.
-- One core audience message appears after startup.
-- The streamer replies to the core audience message.
-- After streamer presentation completes, the core audience waits for cooldown and generates another message.
-- Normal background barrage no longer triggers streamer replies.
-- Player input still triggers streamer replies.
+- 直播场景能打开。
+- 本地背景弹幕仍会出现。
+- 启动后会出现一条核心观众弹幕。
+- 主播会回复核心观众弹幕。
+- 主播表现完成后，核心观众等待冷却并生成下一条弹幕。
+- 普通背景弹幕不再触发主播回复。
+- 玩家输入仍会触发主播回复。
 
-- [ ] **Step 3: Check console output**
+- [ ] **步骤 3：检查控制台输出**
 
-Expected:
+预期：
 
-- No parse errors.
-- No missing-node errors for `%Barrage`.
-- No missing method errors for `notify_anchor_reply`.
-- If `config/model_secrets.local.cfg` lacks API keys, LLM requests may fail; in that case the scene should show/log request failure without crashing.
+- 没有解析错误。
+- 没有 `%Barrage` 节点缺失错误。
+- 没有 `notify_anchor_reply` 方法缺失错误。
+- 如果 `config/model_secrets.local.cfg` 缺少 API key，LLM 请求可以失败，但场景不能崩溃，应只显示或记录请求失败。
 
-- [ ] **Step 4: Push the implementation branch**
+- [ ] **步骤 4：推送实现分支**
 
 ```bash
 git push origin dev-lagsli
 ```
 
-Expected:
+预期：
 
-- Push succeeds.
-- `origin/dev-lagsli` contains the plan commit plus implementation commits.
+- 推送成功。
+- `origin/dev-lagsli` 包含设计提交、计划提交和实现提交。
 
 ---
 
-## Final Acceptance Checklist
+## 最终验收清单
 
-- [ ] `config/audience.cfg` exists and contains no secrets.
-- [ ] `BarrageHub.gd` forwards child `barrage_received` signals.
-- [ ] `CoreAudienceCharacter.gd` inherits `BaseAICharacter`.
-- [ ] `CoreAudienceCharacter.gd` emits `metadata.type == "core_viewer"`.
-- [ ] `LiveStream.gd` connects `%Barrage`, not `%本地模拟器`.
-- [ ] `LiveStream.gd` only enqueues streamer LLM replies for `core_viewer` and `player`.
-- [ ] `LiveStream.gd` calls `barrage.notify_anchor_reply(full_text)` after streamer presentation completes.
-- [ ] `LiveStream.tscn` contains `Barrage` with child `本地模拟器` and child `核心观众`.
-- [ ] Background `normal` barrage is visual-only.
-- [ ] No GUT tests were added.
+- [ ] `config/audience.cfg` 存在，且不包含密钥。
+- [ ] `BarrageHub.gd` 会转发子级 `barrage_received` 信号。
+- [ ] `CoreAudienceCharacter.gd` 继承 `BaseAICharacter`。
+- [ ] `CoreAudienceCharacter.gd` 发出的 metadata 中 `type == "core_viewer"`。
+- [ ] `LiveStream.gd` 连接 `%Barrage`，不再直接连接 `%本地模拟器`。
+- [ ] `LiveStream.gd` 只为 `core_viewer` 和 `player` 入队主播 LLM。
+- [ ] `LiveStream.gd` 在主播表现完成后调用 `barrage.notify_anchor_reply(full_text)`。
+- [ ] `LiveStream.tscn` 中存在 `Barrage`，其子级包含 `本地模拟器` 和 `核心观众`。
+- [ ] 背景 `normal` 弹幕只做视觉展示。
+- [ ] 未添加 GUT 测试。
