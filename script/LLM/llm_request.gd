@@ -5,6 +5,8 @@
 ## 当 LLM 返回 [tool_calls] 时自动重入，直到获得最终文本响应。
 ##
 ## 不应直接构造，通过 [method LLMConnect.start_chat] 获取实例。
+##
+## 删除条件：当请求生命周期管理被重构为异步/协程方案或迁移到第三方 HTTP 库时。
 class_name LLMRequest
 extends RefCounted
 
@@ -80,6 +82,7 @@ var _req_body: String = ""
 ## [param priority] 请求优先级。
 ## [param provider] 本次请求使用的 Provider 配置。
 ## [param model_name] 本次请求使用的模型名称。
+## 删除条件：当请求初始化参数结构变更时。
 func _init_request(
 	llm_connect: LLMConnect,
 	messages: Array,
@@ -106,6 +109,7 @@ func _init_request(
 
 
 ## 构建请求体并开始连接。
+## 删除条件：当 HTTP 请求构建方式变更（如改用 Godot HTTPRequest 节点）时。
 func _start_request() -> void:
 	_http = HTTPClient.new()
 	_response_body.clear()
@@ -160,6 +164,7 @@ func _start_request() -> void:
 
 
 ## 推进请求状态机一步。应在每帧调用一次。
+## 删除条件：当请求驱动方式从帧轮询改为异步回调时。
 func tick() -> void:
 	if state == State.COMPLETED or state == State.ERROR or state == State.TOOL_CALLING:
 		return
@@ -176,6 +181,8 @@ func tick() -> void:
 
 
 ## 处理连接建立阶段的状态转换。
+## 连接成功后转入 REQUESTING 状态并发送请求。
+## 删除条件：当 HTTP 连接状态机实现变更时。
 func _tick_connecting() -> void:
 	var status: int = _http.get_status()
 	match status:
@@ -191,6 +198,8 @@ func _tick_connecting() -> void:
 
 
 ## 处理请求发送阶段的状态转换。
+## 请求发送完毕后转入 READING 状态。
+## 删除条件：当 HTTP 请求状态机实现变更时。
 func _tick_requesting() -> void:
 	var status: int = _http.get_status()
 	match status:
@@ -205,6 +214,8 @@ func _tick_requesting() -> void:
 
 
 ## 处理响应读取阶段，按 chunk 接收数据。
+## 响应完毕后调用 [method _finish_reading] 完成解析。
+## 删除条件：当 HTTP 响应读取方式变更时。
 func _tick_reading() -> void:
 	match _http.get_status():
 		HTTPClient.STATUS_BODY:
@@ -218,6 +229,8 @@ func _tick_reading() -> void:
 
 
 ## 处理收到的原始字节块，分流式与非流式。
+## [param data] 从 HTTP 响应中读取的原始字节数组。
+## 删除条件：当数据分派逻辑变更时。
 func _process_chunk(data: PackedByteArray) -> void:
 	if _is_stream:
 		_stream_buffer += data.get_string_from_utf8()
@@ -227,6 +240,8 @@ func _process_chunk(data: PackedByteArray) -> void:
 
 
 ## 从 SSE 缓冲区逐行提取并解析 [data:] 事件。
+## 解析出 content delta 和 tool_calls delta，分别触发回调和累积。
+## 删除条件：当 SSE 解析方式变更或不再使用流式传输时。
 func _parse_sse_buffer() -> void:
 	while true:
 		var idx: int = _stream_buffer.find("\n")
@@ -275,6 +290,8 @@ func _parse_sse_buffer() -> void:
 
 
 ## 累积流式 tool_calls 的增量片段，按 index 合并。
+## [param delta_tool_calls] SSE 事件中的 tool_calls 增量数组。
+## 删除条件：当流式 tool_calls 解析方式变更时。
 func _accumulate_tool_calls(delta_tool_calls: Array) -> void:
 	for tc: Dictionary in delta_tool_calls:
 		var i: int = int(tc.get("index", 0))
@@ -300,6 +317,8 @@ func _accumulate_tool_calls(delta_tool_calls: Array) -> void:
 
 
 ## 响应读取完毕后，解析最终结果并检查是否需要执行工具。
+## 流式模式直接从累积数据解析；非流式模式从完整响应体解析 JSON。
+## 删除条件：当响应完成处理逻辑变更时。
 func _finish_reading() -> void:
 	if _is_stream:
 		for tc: LLMToolCall in _tool_calls:
@@ -343,6 +362,8 @@ func _finish_reading() -> void:
 
 
 ## 检查是否有待执行的 tool_calls，有则进入 TOOL_CALLING 状态并重入请求。
+## 无工具调用时直接完成请求。
+## 删除条件：当工具调用检查逻辑与请求流程合并重构时。
 func _check_tool_calls() -> void:
 	if _tool_calls.is_empty():
 		_complete()
@@ -353,6 +374,7 @@ func _check_tool_calls() -> void:
 
 
 ## 按 function_name 查找对应工具并执行，将结果追加到消息后重新发起请求。
+## 删除条件：当工具执行流程变更（如改为异步执行）时。
 func _execute_tool_calls() -> void:
 	var assistant_msg: Dictionary = {
 		"role": "assistant",
@@ -383,6 +405,7 @@ func _execute_tool_calls() -> void:
 ## 按 function name 在已注册工具中查找。
 ## [param func_name] 工具函数名。
 ## 返回匹配的 [LLMTool] 实例，未找到则返回 [null]。
+## 删除条件：当工具查找机制变更（如改用字典映射）时。
 func _find_tool(func_name: String) -> LLMTool:
 	for t: LLMTool in _pending_tools:
 		if t.name == func_name:
@@ -392,6 +415,7 @@ func _find_tool(func_name: String) -> LLMTool:
 
 ## 标记请求成功完成，触发回调与信号。
 ## 清理由 LLMConnect.tick_all() 在下一帧统一处理。
+## 删除条件：当请求完成通知机制变更时。
 func _complete() -> void:
 	state = State.COMPLETED
 	if _on_complete.is_valid():
@@ -401,7 +425,9 @@ func _complete() -> void:
 
 
 ## 设置错误状态，触发错误回调与信号。
+## [param msg] 错误描述信息。
 ## 清理由 LLMConnect.tick_all() 在下一帧统一处理。
+## 删除条件：当错误处理机制变更时。
 func _set_error(msg: String) -> void:
 	_error_msg = msg
 	state = State.ERROR
@@ -413,6 +439,7 @@ func _set_error(msg: String) -> void:
 
 ## 取消当前请求，关闭底层连接。
 ## 状态设为 COMPLETED，由 tick_all() 统一从活跃列表移除。
+## 删除条件：当请求取消机制变更时。
 func cancel() -> void:
 	if _http != null:
 		_http.close()
@@ -421,26 +448,37 @@ func cancel() -> void:
 
 
 ## 请求是否已终止（完成、错误或取消）。
+## 返回 [true] 表示请求已结束。
+## 删除条件：当请求状态查询机制变更时。
 func is_done() -> bool:
 	return state == State.COMPLETED or state == State.ERROR
 
 
 ## 获取已累积的完整响应内容。
+## 返回 LLM 生成的完整文本内容。
+## 删除条件：当响应内容获取方式变更时。
 func get_content() -> String:
 	return _full_content
 
 
 ## 获取错误信息，无错误时返回空字符串。
+## 返回错误描述文本。
+## 删除条件：当错误信息获取方式变更时。
 func get_error() -> String:
 	return _error_msg
 
 
 ## 获取 API 返回的 token 用量字典。
+## 返回包含 prompt_tokens、completion_tokens 等键的字典。
+## 删除条件：当 token 用量获取方式变更时。
 func get_usage() -> Dictionary:
 	return _usage
 
 
 ## 将 URL 解析为 host/port/tls/path 字典。
+## [param url] 完整 URL 字符串，支持 http:// 和 https:// 协议。
+## 返回包含 host、port、tls、path 四个键的字典。
+## 删除条件：当 URL 解析改用 Godot 内置 URI 解析方法时。
 static func _parse_url(url: String) -> Dictionary:
 	var result: Dictionary = {"host": "", "port": 443, "tls": false, "path": "/chat/completions"}
 	var remaining: String = url

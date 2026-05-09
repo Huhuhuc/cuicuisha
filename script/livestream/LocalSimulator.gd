@@ -8,6 +8,8 @@ extends BarrageSource
 ##   普通弹幕: 85%（roll <= 0.85）
 ##   礼物:    10%（0.85 < roll <= 0.95）
 ##   SC:      5% （roll > 0.95）
+##
+## 删除条件：当项目上线并接入真实弹幕源后不再需要本地模拟时。
 
 ## 弹幕最小间隔（秒）
 @export_range(0.5, 30.0, 0.1)
@@ -62,6 +64,8 @@ var _sc_messages: Array[Dictionary] = [
 var _gift_ids: Array[String] = ["heart", "star", "gift_box", "rocket"]
 
 
+## 创建并配置单次触发定时器，绑定超时回调。
+## 删除条件：当定时器移至场景节点预配置时。
 func _ready() -> void:
 	_timer = Timer.new()
 	_timer.one_shot = true
@@ -69,24 +73,28 @@ func _ready() -> void:
 	add_child(_timer)
 
 
-## 启动模拟器，开始按间隔发射弹幕
+## 启动模拟器，开始按间隔发射弹幕。
+## 删除条件：当项目上线并接入真实弹幕源后不再需要本地模拟时。
 func start() -> void:
 	_schedule_next()
 
 
-## 停止模拟器
+## 停止模拟器。
+## 删除条件：当项目上线并接入真实弹幕源后不再需要本地模拟时。
 func stop() -> void:
 	if _timer != null:
 		_timer.stop()
 
 
-## 随机间隔后触发下一次弹幕
+## 随机间隔后触发下一次弹幕。
+## 删除条件：当项目上线并接入真实弹幕源后不再需要本地模拟时。
 func _schedule_next() -> void:
 	_timer.wait_time = randf_range(min_interval, max_interval)
 	_timer.start()
 
 
-## 定时器回调：按概率随机发射一种弹幕事件
+## 定时器回调：按概率随机发射一种弹幕事件。
+## 删除条件：当项目上线并接入真实弹幕源后不再需要本地模拟时。
 func _on_timeout() -> void:
 	var roll := randf()
 	if roll > 0.95:
@@ -117,6 +125,8 @@ func _on_timeout() -> void:
 
 ## 按权重随机选取礼物 ID。
 ## 权重分布：heart(60%) > star(30%) > gift_box(8%) > rocket(2%)
+## [return] 礼物 ID 字符串。
+## 删除条件：当项目上线并接入真实弹幕源后不再需要本地模拟时。
 func _pick_gift_id() -> String:
 	var weight_roll := randf()
 	if weight_roll > 0.98:

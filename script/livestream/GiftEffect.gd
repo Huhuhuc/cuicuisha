@@ -12,8 +12,11 @@ extends TextureRect
 ## 缩放规则：price >= 1000 → 3x、price >= 200 → 2x、其余 → 1.5x
 ##
 ## 用法：preload 场景 → instantiate → add_child → setup(icon_path, price, container_size)
+##
+## 删除条件：当礼物特效系统改为粒子/Shader 方案时。
 
-## 特效播放完毕时发射，在 queue_free() 之前
+## 特效播放完毕时发射，在 queue_free() 之前。
+## 删除条件：当外部不再需要监听特效完成事件时。
 signal completed
 
 var _tween: Tween = null
@@ -23,6 +26,7 @@ var _tween: Tween = null
 ## [param gift_icon_path] 礼物图标资源路径
 ## [param gift_price] 礼物价格（决定缩放倍率）
 ## [param container_size] 容器尺寸，用于计算动画起止位置
+## 删除条件：当特效组件改为对象池复用模式时。
 func setup(gift_icon_path: String, gift_price: int, container_size: Vector2) -> void:
 	_load_texture(gift_icon_path)
 	_animate(gift_price, container_size)
@@ -30,6 +34,7 @@ func setup(gift_icon_path: String, gift_price: int, container_size: Vector2) -> 
 
 ## 加载礼物图标，文件不存在时回退到默认图标。
 ## [param path] 图标资源路径
+## 删除条件：当图标资源改为预加载缓存时。
 func _load_texture(path: String) -> void:
 	if ResourceLoader.exists(path):
 		texture = load(path)
@@ -40,6 +45,7 @@ func _load_texture(path: String) -> void:
 ## 播放弹出+缩放动画，完成后链式调用渐隐。
 ## [param price] 礼物价格
 ## [param container_size] 容器尺寸
+## 删除条件：当动画方案改为 AnimationPlayer 驱动时。
 func _animate(price: int, container_size: Vector2) -> void:
 	var target_scale := _get_target_scale(price)
 	var half_icon := 32.0 * target_scale
@@ -58,6 +64,7 @@ func _animate(price: int, container_size: Vector2) -> void:
 
 
 ## 停留 1.5s 后渐隐并自毁。
+## 删除条件：当动画方案改为 AnimationPlayer 驱动时。
 func _start_fade() -> void:
 	await get_tree().create_timer(1.5).timeout
 	var fade := create_tween()
@@ -71,6 +78,7 @@ func _start_fade() -> void:
 ## 根据价格返回缩放倍率。
 ## [param price] 礼物价格
 ## [return] 缩放倍率
+## 删除条件：当缩放规则改为配置文件驱动时。
 func _get_target_scale(price: int) -> float:
 	if price >= 1000:
 		return 3.0
@@ -79,7 +87,9 @@ func _get_target_scale(price: int) -> float:
 	return 1.5
 
 
-## 节点销毁时终止动画，防止悬空回调
+## 节点销毁时终止动画，防止悬空回调。
+## [param what] 通知类型常量。
+## 删除条件：当 Godot 版本升级后 Tween 自动随节点销毁时。
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and _tween != null:
 		_tween.kill()

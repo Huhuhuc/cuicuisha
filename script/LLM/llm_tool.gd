@@ -2,6 +2,8 @@
 ##
 ## 所有自定义工具必须继承此类，在 [method _init] 中设置 [member name]、[member description]、
 ## [member parameters]，并重写 [method execute]。
+##
+## 删除条件：当 Function Calling 机制被移除或替换为其他工具调用协议时。
 class_name LLMTool
 extends RefCounted
 ##
@@ -37,13 +39,16 @@ var parameters: Dictionary = {}
 
 ## 执行工具调用。子类必须重写此方法。
 ## [param args] LLM 传入的参数字典。
-## 返回工具执行结果文本。
+## 返回工具执行结果文本。基类默认实现输出错误并返回空字符串。
+## 删除条件：当工具执行接口签名变更时。
 func execute(args: Dictionary) -> String:
 	push_error("LLMTool.execute() 未重写: " + name)
 	return ""
 
 
 ## 将工具定义序列化为 OpenAI [tools] 数组项格式。
+## 返回包含 type 和 function 两个键的字典。
+## 删除条件：当工具序列化格式不再采用 OpenAI 标准时。
 func to_dict() -> Dictionary:
 	return {
 		"type": "function",

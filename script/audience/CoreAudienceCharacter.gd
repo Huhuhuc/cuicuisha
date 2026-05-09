@@ -3,7 +3,15 @@ extends "res://script/vtuber/BaseCharacterLLM.gd"
 
 ## LLM 驱动的核心观众角色。
 ## 继承 BaseAICharacter 以复用 Provider、模型、对话历史和上下文压缩。
+## 删除条件：当核心观众弹幕生成机制不再需要独立角色类时。
 
+## 核心观众生成状态。
+## IDLE: 空闲，可发起下一轮生成。
+## GENERATING: 正在等待 LLM 响应。
+## WAITING_ANCHOR: 已发出弹幕，等待主播回复。
+## COOLDOWN: 冷却中，计时结束后自动触发下一轮。
+## ERROR_BACKOFF: 请求失败后退避中。
+## 删除条件：当状态机改用 StringName 或其他枚举方式时。
 enum AudienceState {
 	IDLE,
 	GENERATING,
@@ -15,7 +23,8 @@ enum AudienceState {
 ## 核心观众生成弹幕时触发。
 ## [param user] 观众显示名。
 ## [param text] 弹幕文本。
-## [param metadata] 弹幕元数据。
+## [param metadata] 弹幕元数据（包含 type 和 priority）。
+## 删除条件：当核心观众不再通过信号推送弹幕时。
 signal barrage_received(user: String, text: String, metadata: Dictionary)
 
 @export_file_path("*.cfg")
@@ -33,6 +42,10 @@ var _reply_prefix: String = "主播刚才回复你："
 var _cooldown_timer: Timer = null
 
 
+## 初始化核心观众角色：加载配置、设置 Provider、启动冷却计时器。
+## 编辑器模式下跳过全部初始化逻辑。
+## 无参数，无返回值。
+## 删除条件：当初始化流程合并到基类或改用资源加载方式时。
 func _ready() -> void:
 	if Engine.is_editor_hint():
 		return
@@ -46,14 +59,19 @@ func _ready() -> void:
 	_setup_cooldown_timer()
 
 
-## 启动核心观众对话闭环。
+## 启动核心观众对话闭环，发送初始弹幕。
+## 仅在 IDLE 状态下生效，非 IDLE 状态直接返回。
+## 无参数，无返回值。
+## 删除条件：当核心观众启动逻辑不再需要显式调用时。
 func start() -> void:
 	if _state != AudienceState.IDLE:
 		return
 	_generate_from_prompt(_initial_message)
 
 
-## 停止核心观众生成。
+## 停止核心观众生成，取消进行中的 LLM 请求并重置状态为 IDLE。
+## 无参数，无返回值。
+## 删除条件：当核心观众生命周期不再需要外部显式停止时。
 func stop() -> void:
 	if _cooldown_timer != null:
 		_cooldown_timer.stop()
@@ -63,8 +81,11 @@ func stop() -> void:
 	_state = AudienceState.IDLE
 
 
-## 接收主播回复，并在冷却后生成下一条核心观众弹幕。
+## 接收主播回复，记录到对话历史，并在随机冷却后触发下一轮弹幕生成。
+## 仅在 WAITING_ANCHOR 状态下生效；回复为空时进入错误退避。
 ## [param full_text] 主播完整回复文本。
+## 无返回值。
+## 删除条件：当核心观众不再需要回复主播时。
 func receive_anchor_reply(full_text: String) -> void:
 	if _state != AudienceState.WAITING_ANCHOR:
 		return
@@ -79,6 +100,10 @@ func receive_anchor_reply(full_text: String) -> void:
 	_trim_runtime_memory()
 
 
+## 从配置文件加载核心观众参数，包括显示名、Provider、模型、冷却时间和系统提示词。
+## 加载失败时使用默认值并输出警告。
+## 无参数，无返回值。
+## 删除条件：当核心观众配置改用 Resource 或硬编码方式时。
 func _load_config() -> void:
 	var config := ConfigFile.new()
 	var err := config.load(config_path)
@@ -99,6 +124,9 @@ func _load_config() -> void:
 	_reply_prefix = str(config.get_value("seed", "reply_prefix", _reply_prefix))
 
 
+## 创建并配置一次性冷却计时器，绑定超时回调。
+## 无参数，无返回值。
+## 删除条件：当冷却逻辑改用 await 或其他计时机制时。
 func _setup_cooldown_timer() -> void:
 	_cooldown_timer = Timer.new()
 	_cooldown_timer.one_shot = true
@@ -106,6 +134,10 @@ func _setup_cooldown_timer() -> void:
 	add_child(_cooldown_timer)
 
 
+## 以指定提示词触发 LLM 生成弹幕，仅在非 GENERATING 状态下执行。
+## [param prompt] 发送给 LLM 的提示文本。
+## 无返回值。
+## 删除条件：当弹幕生成入口合并为单一方法时。
 func _generate_from_prompt(prompt: String) -> void:
 	if _state == AudienceState.GENERATING:
 		return
@@ -113,6 +145,10 @@ func _generate_from_prompt(prompt: String) -> void:
 	send_message(prompt, message_priority)
 
 
+## 冷却计时器超时回调：根据当前状态决定下一轮生成的提示词。
+## COOLDOWN 状态使用跟随回复提示；ERROR_BACKOFF 状态使用初始提示。
+## 无参数，无返回值。
+## 删除条件：当冷却回调改为内联 lambda 或其他调度方式时。
 func _on_cooldown_timeout() -> void:
 	match _state:
 		AudienceState.COOLDOWN:
@@ -123,6 +159,13 @@ func _on_cooldown_timeout() -> void:
 			_generate_from_prompt(_initial_message)
 
 
+## LLM 生成完成回调：清洗生成文本，发射弹幕信号，进入等待主播回复状态。
+## 生成文本为空时进入错误退避。
+## [param full_text] LLM 返回的完整文本。
+## [param finish_reason] 完成原因（如 "stop"）。
+## [param usage] Token 用量字典。
+## 无返回值。
+## 删除条件：当生成完成回调不再需要在此子类中覆写时。
 func _on_complete(full_text: String, finish_reason: String, usage: Dictionary) -> void:
 	super._on_complete(full_text, finish_reason, usage)
 	var viewer_text := _sanitize_viewer_text(full_text)
@@ -137,18 +180,29 @@ func _on_complete(full_text: String, finish_reason: String, usage: Dictionary) -
 	})
 
 
+## LLM 请求错误回调：输出警告并进入错误退避状态。
+## [param msg] 错误信息文本。
+## 无返回值。
+## 删除条件：当错误处理统一由基类管理时。
 func _on_error(msg: String) -> void:
 	super._on_error(msg)
 	push_warning("核心观众 LLM 请求失败: %s" % msg)
 	_enter_error_backoff()
 
 
+## 进入错误退避状态，以 max_cooldown 作为退避时间启动计时器。
+## 无参数，无返回值。
+## 删除条件：当错误退避逻辑改为指数退避或统一错误策略时。
 func _enter_error_backoff() -> void:
 	_state = AudienceState.ERROR_BACKOFF
 	if _cooldown_timer != null:
 		_cooldown_timer.start(max_cooldown)
 
 
+## 清洗 LLM 生成的文本：去除首尾空白、合并换行、移除首尾引号。
+## [param raw_text] LLM 原始输出文本。
+## 返回清洗后的弹幕字符串，可能为空。
+## 删除条件：当文本清洗逻辑移至工具类或不再需要时。
 func _sanitize_viewer_text(raw_text: String) -> String:
 	var text := raw_text.strip_edges()
 	text = text.replace("\n", " ")
@@ -158,6 +212,10 @@ func _sanitize_viewer_text(raw_text: String) -> String:
 	return text
 
 
+## 按运行时记忆轮数上限裁剪对话历史，保留系统提示（索引 0）。
+## 同时同步 history_str 缓存以保持一致性。
+## 无参数，无返回值。
+## 删除条件：当基类的上下文压缩机制足够且不再需要独立裁剪时。
 func _trim_runtime_memory() -> void:
 	var max_messages := maxi(1, max_memory_rounds) * 2 + 1
 	while history.size() > max_messages:

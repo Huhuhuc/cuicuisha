@@ -4,6 +4,8 @@
 ## Function Calling、有限并发与优先队列。
 ## 工具由角色侧注册，每次请求由角色传入自己的工具列表。
 ## 支持多 Provider 注册与多模型配置，请求时按需选用。
+##
+## 删除条件：当项目迁移到非 Godot 引擎或替换为第三方 LLM SDK 且不再需要自定义 HTTP 状态机时。
 class_name LLMConnect
 extends Node
 
@@ -24,15 +26,20 @@ var _active_requests: Array[LLMRequest] = []
 var _pending_queue: Array[LLMRequest] = []
 
 ## 请求完成时触发。[param req] 为完成的请求对象。
+## 删除条件：当请求完成通知机制变更时。
 signal request_completed(req: LLMRequest)
 
 ## 请求出错时触发。[param req] 为出错的请求对象，[param msg] 为错误信息。
+## 删除条件：当错误通知机制变更时。
 signal request_error(req: LLMRequest, msg: String)
 
 ## 配置加载完成标志，为 true 时表示 providers 已注册、可安全使用。
 var config_loaded: bool = false
 
 
+## 节点就绪回调：从配置文件加载 Provider 注册信息与全局设置。
+## 加载成功后标记 [member config_loaded] 为 true。
+## 删除条件：当 LLMConnect 不再作为 autoload 节点或配置加载方式变更时。
 func _ready() -> void:
 	var ok: bool = providers.load_from_config(func(concurrent_limit: int) -> void:
 		self.max_concurrent = concurrent_limit
@@ -49,6 +56,8 @@ func _ready() -> void:
 # ============================================================
 
 ## 每帧驱动所有活跃请求的状态机。
+## [param _delta] 帧间隔时间（未使用）。
+## 删除条件：当请求驱动方式从帧轮询改为异步回调时。
 func _process(_delta: float) -> void:
 	tick_all()
 
@@ -62,7 +71,8 @@ func _process(_delta: float) -> void:
 ## [param tools] 本次请求携带的工具列表，由角色传入。
 ## [param provider_name] 指定 provider 名称，空则使用全局默认。
 ## [param model_name] 指定模型名称，空则使用该 provider 的默认模型。
-## 返回可用于取消/查询的请求对象。
+## 返回可用于取消/查询的请求对象；Provider 或模型未找到时返回 [null]。
+## 删除条件：当对话请求接口被重构或替换为更高级的抽象层时。
 func start_chat(
 	messages: Array,
 	on_chunk: Callable,
@@ -111,6 +121,8 @@ func start_chat(
 
 
 ## 驱动所有活跃请求前进一步。
+## 完成的请求会被移出活跃列表，并尝试出队下一个等待请求。
+## 删除条件：当请求驱动方式从帧轮询改为异步回调时。
 func tick_all() -> void:
 	var to_remove: Array[LLMRequest] = []
 	for req: LLMRequest in _active_requests:
@@ -123,6 +135,7 @@ func tick_all() -> void:
 
 
 ## 取消所有活跃请求并清空等待队列。
+## 删除条件：当请求生命周期管理方式变更时。
 func cancel_all() -> void:
 	for req: LLMRequest in _active_requests:
 		req.cancel()
@@ -133,16 +146,20 @@ func cancel_all() -> void:
 
 
 ## 返回当前活跃请求数量。
+## 删除条件：当并发监控不再需要或由外部调试工具替代时。
 func get_active_count() -> int:
 	return _active_requests.size()
 
 
 ## 返回当前排队请求数量。
+## 删除条件：当队列监控不再需要或由外部调试工具替代时。
 func get_pending_count() -> int:
 	return _pending_queue.size()
 
 
 ## 按优先级降序插入等待队列。
+## [param req] 待入队的请求对象。
+## 删除条件：当优先队列实现被替换为其他数据结构时。
 func _enqueue(req: LLMRequest) -> void:
 	var inserted: bool = false
 	for i: int in range(_pending_queue.size()):
@@ -155,6 +172,8 @@ func _enqueue(req: LLMRequest) -> void:
 
 
 ## 从等待队列取出最高优先级请求并启动。
+## 仅在活跃数未达上限且有排队请求时执行。
+## 删除条件：当优先队列实现被替换为其他数据结构时。
 func _dequeue_next() -> void:
 	if _pending_queue.is_empty():
 		return
@@ -165,6 +184,8 @@ func _dequeue_next() -> void:
 
 
 ## 请求完成后从活跃列表移除并尝试出队。
+## [param req] 已完成的请求对象。
+## 删除条件：当请求完成通知机制变更时。
 func _on_request_finished(req: LLMRequest) -> void:
 	_active_requests.erase(req)
 	_dequeue_next()

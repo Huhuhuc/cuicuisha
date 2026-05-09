@@ -6,6 +6,8 @@ extends Control
 ##
 ## 弹幕事件流：BarrageSource → _on_barrage_received → 按类型分发渲染 + 入队 LLM
 ## LLM 请求流：_enqueue_llm → 优先级排序 → _try_send_next_llm_message → VTuber 回调解锁队列
+##
+## 删除条件：当直播场景架构拆分为独立子系统（弹幕、礼物、LLM 队列）时。
 
 @onready var info_bar: Label = %主播信息栏
 @onready var affection_bar: ProgressBar = %好感度条
@@ -31,6 +33,8 @@ var _llm_busy: bool = false
 var _message_queue: Array[Dictionary] = []
 
 
+## 初始化场景：加载礼物配置、绑定 VTuber 信号、连接 UI 信号、启动弹幕域。
+## 删除条件：当初始化逻辑拆分为独立的生命周期管理器时。
 func _ready() -> void:
 	_load_gift_config()
 	_init_vtuber()
@@ -39,13 +43,16 @@ func _ready() -> void:
 	barrage.start()
 
 
-## 退出时停止弹幕域
+## 退出时停止弹幕域。
+## [param what] 通知类型常量。
+## 删除条件：当弹幕域生命周期由场景树自动管理时。
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and barrage != null:
 		barrage.stop()
 
 
-## 绑定 VTuber 节点的表现完成和错误信号
+## 绑定 VTuber 节点的表现完成和错误信号。
+## 删除条件：当 VTuber 信号绑定移至场景编辑器完成时。
 func _init_vtuber() -> void:
 	if vtuber.has_signal("presentation_completed"):
 		vtuber.presentation_completed.connect(_on_vtuber_presentation_completed)
@@ -53,7 +60,8 @@ func _init_vtuber() -> void:
 		vtuber.response_error.connect(_on_vtuber_response_error)
 
 
-## 连接 UI 按钮和弹幕源的信号
+## 连接 UI 按钮和弹幕源的信号。
+## 删除条件：当信号连接移至场景编辑器完成时。
 func _connect_signals() -> void:
 	send_button.pressed.connect(_on_send_button_pressed)
 	gift_button.pressed.connect(_on_gift_button_pressed)
@@ -63,6 +71,7 @@ func _connect_signals() -> void:
 
 ## 从配置文件加载礼物类型定义。
 ## 配置格式见 config/gift_types.cfg，每个礼物一个 section。
+## 删除条件：当礼物配置改为 Resource 方案时。
 func _load_gift_config() -> void:
 	var config := ConfigFile.new()
 	config.load("res://config/gift_types.cfg")
@@ -75,7 +84,8 @@ func _load_gift_config() -> void:
 		}
 
 
-## 刷新顶部信息栏和好感度显示
+## 刷新顶部信息栏和好感度显示。
+## 删除条件：当 UI 更新改为数据绑定自动刷新时。
 func _update_ui() -> void:
 	info_bar.text = "主播: 虚拟女孩 | 在线人数: 1234 | Token: 500 | 时长: 00:12:34"
 	affection_bar.value = affection_points
@@ -84,6 +94,10 @@ func _update_ui() -> void:
 
 ## 弹幕事件分发入口。根据 metadata.type 分流到对应的渲染和入队逻辑。
 ## 只有 core_viewer 和 player 会触发主播 LLM。
+## [param user] 发送者名称。
+## [param text] 弹幕文本。
+## [param metadata] 弹幕元数据，至少包含 type 字段。
+## 删除条件：当事件分发改为 EventBus 模式时。
 func _on_barrage_received(user: String, text: String, metadata: Dictionary) -> void:
 	var event_type := str(metadata.get("type", "normal"))
 	match event_type:
@@ -111,6 +125,7 @@ func _on_barrage_received(user: String, text: String, metadata: Dictionary) -> v
 ## [param user] 用户名
 ## [param text] 消息内容
 ## [param color] 文字颜色（按事件类型区分）
+## 删除条件：当弹幕列表改为虚拟化列表组件时。
 func _render_chat_line(user: String, text: String, color: Color) -> void:
 	var label := Label.new()
 	label.text = "%s: %s" % [user, text]
@@ -124,6 +139,7 @@ func _render_chat_line(user: String, text: String, color: Color) -> void:
 ## 生成飘屏弹幕，由 DanmakuLabel 组件自包含动画和销毁。
 ## [param text] 弹幕文本
 ## [param color] 文字颜色
+## 删除条件：当飘屏弹幕由专用管理器统一调度时。
 func _spawn_danmaku(text: String, color: Color) -> void:
 	var label := DanmakuLabel.new()
 	barrage_overlay.add_child(label)
@@ -134,6 +150,7 @@ func _spawn_danmaku(text: String, color: Color) -> void:
 ## [param user] 发送者名称
 ## [param text] 留言内容
 ## [param amount] SC 金额
+## 删除条件：当 SC 面板改为对象池复用模式时。
 func _render_sc(user: String, text: String, amount: int) -> void:
 	var panel: ScPanel = preload("res://scene/ScPanel.tscn").instantiate()
 	sc_msg_area.add_child(panel)
@@ -144,6 +161,7 @@ func _render_sc(user: String, text: String, amount: int) -> void:
 ## 礼物动画由 GiftEffect 组件自包含管理，无需手动清理。
 ## [param user] 赠送者名称
 ## [param gift_id] 礼物 ID，对应 config/gift_types.cfg 中的 section
+## 删除条件：当礼物渲染由专用管理器统一调度时。
 func _render_gift(user: String, gift_id: String) -> void:
 	if not gift_types.has(gift_id):
 		gift_id = "heart"
@@ -158,6 +176,7 @@ func _render_gift(user: String, gift_id: String) -> void:
 
 ## 累加好感度，clamp 到 [0, 100]。
 ## [param points] 本次增减的好感度值
+## 删除条件：当好感度系统独立为专用组件时。
 func _add_affection(points: int) -> void:
 	affection_points = clampi(affection_points + points, 0, 100)
 	_update_ui()
@@ -168,6 +187,7 @@ func _add_affection(points: int) -> void:
 ## [param user] 发送者名称
 ## [param text] 消息内容
 ## [param priority] 优先级（越大越优先）
+## 删除条件：当 LLM 请求队列独立为专用组件时。
 func _enqueue_llm(user: String, text: String, priority: int) -> void:
 	_message_queue.append({
 		"user": user,
@@ -182,6 +202,7 @@ func _enqueue_llm(user: String, text: String, priority: int) -> void:
 
 ## 尝试发送队列中优先级最高的消息。
 ## 当 _llm_busy 为 true 时跳过，由 VTuber 回调解锁后再触发。
+## 删除条件：当 LLM 请求队列独立为专用组件时。
 func _try_send_next_llm_message() -> void:
 	if _llm_busy or _message_queue.is_empty():
 		return
@@ -198,6 +219,7 @@ func _try_send_next_llm_message() -> void:
 
 ## VTuber 表现完成回调：解锁队列、显示字幕、处理下一条消息。
 ## [param full_text] VTuber 的完整回复文本
+## 删除条件：当 VTuber 回调机制改为信号总线模式时。
 func _on_vtuber_presentation_completed(full_text: String) -> void:
 	_llm_busy = false
 	_show_anchor_text(full_text)
@@ -208,6 +230,7 @@ func _on_vtuber_presentation_completed(full_text: String) -> void:
 
 ## VTuber 响应错误回调：解锁队列、显示错误信息。
 ## [param msg] 错误描述
+## 删除条件：当错误处理改为全局 ErrorHandler 组件时。
 func _on_vtuber_response_error(msg: String) -> void:
 	_llm_busy = false
 	subtitle_area.text = "响应异常: %s" % msg
@@ -216,6 +239,7 @@ func _on_vtuber_response_error(msg: String) -> void:
 
 ## 字幕区淡入动画。
 ## [param text] 要显示的字幕文本
+## 删除条件：当字幕显示由专用字幕组件管理时。
 func _show_anchor_text(text: String) -> void:
 	subtitle_area.text = text
 	subtitle_area.modulate.a = 0.0
@@ -223,18 +247,22 @@ func _show_anchor_text(text: String) -> void:
 	tween.tween_property(subtitle_area, "modulate:a", 1.0, 0.3)
 
 
-## 发送按钮回调
+## 发送按钮回调。
+## 删除条件：当 UI 交互由输入管理器统一处理时。
 func _on_send_button_pressed() -> void:
 	_submit_player_message(line_edit.text)
 
 
-## 输入框回车回调
+## 输入框回车回调。
+## [param new_text] 输入框内容。
+## 删除条件：当 UI 交互由输入管理器统一处理时。
 func _on_line_edit_text_submitted(new_text: String) -> void:
 	_submit_player_message(new_text)
 
 
 ## 以玩家身份（优先级 30）提交弹幕，清空输入框。
 ## [param raw_text] 原始输入文本
+## 删除条件：当玩家输入由独立输入组件处理时。
 func _submit_player_message(raw_text: String) -> void:
 	var text := raw_text.strip_edges()
 	if text.is_empty():
@@ -243,7 +271,8 @@ func _submit_player_message(raw_text: String) -> void:
 	_on_barrage_received("我", text, {"type": "player", "priority": 30})
 
 
-## 送礼按钮回调：随机选择一种礼物类型触发
+## 送礼按钮回调：随机选择一种礼物类型触发。
+## 删除条件：当礼物按钮由独立输入组件处理时。
 func _on_gift_button_pressed() -> void:
 	var keys := gift_types.keys()
 	var gift_id: String = keys.pick_random()
