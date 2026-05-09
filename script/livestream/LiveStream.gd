@@ -19,7 +19,7 @@ extends Control
 @onready var line_edit: LineEdit = %输入框
 @onready var send_button: Button = %发送按钮
 @onready var gift_button: Button = %送礼按钮
-@onready var simulator: LocalSimulator = %本地模拟器
+@onready var barrage: BarrageHub = %Barrage
 @onready var vtuber: Node = %虚拟主播
 
 # 礼物类型配置，从 config/gift_types.cfg 加载
@@ -36,13 +36,13 @@ func _ready() -> void:
 	_init_vtuber()
 	_connect_signals()
 	_update_ui()
-	simulator.start()
+	barrage.start()
 
 
-## 退出时停止模拟器
+## 退出时停止弹幕域
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_PREDELETE and simulator != null:
-		simulator.stop()
+	if what == NOTIFICATION_PREDELETE and barrage != null:
+		barrage.stop()
 
 
 ## 绑定 VTuber 节点的表现完成和错误信号
@@ -58,7 +58,7 @@ func _connect_signals() -> void:
 	send_button.pressed.connect(_on_send_button_pressed)
 	gift_button.pressed.connect(_on_gift_button_pressed)
 	line_edit.text_submitted.connect(_on_line_edit_text_submitted)
-	simulator.barrage_received.connect(_on_barrage_received)
+	barrage.barrage_received.connect(_on_barrage_received)
 
 
 ## 从配置文件加载礼物类型定义。
@@ -83,7 +83,7 @@ func _update_ui() -> void:
 
 
 ## 弹幕事件分发入口。根据 metadata.type 分流到对应的渲染和入队逻辑。
-## 事件类型优先级：player(30) > sc(20) > normal(1)
+## 只有 core_viewer 和 player 会触发主播 LLM。
 func _on_barrage_received(user: String, text: String, metadata: Dictionary) -> void:
 	var event_type := str(metadata.get("type", "normal"))
 	match event_type:
@@ -92,17 +92,19 @@ func _on_barrage_received(user: String, text: String, metadata: Dictionary) -> v
 			_render_chat_line(user, text, Color(1.0, 0.85, 0.25))
 			_spawn_danmaku(text, Color(1.0, 0.85, 0.25))
 			_add_affection(int(metadata.get("amount", 0)) / 10)
-			_enqueue_llm(user, text, int(metadata.get("priority", 20)))
 		"gift":
 			_render_gift(user, str(metadata.get("gift_id", text)))
 		"player":
 			_render_chat_line(user, text, Color.CYAN)
 			_spawn_danmaku(text, Color.CYAN)
 			_enqueue_llm(user, text, int(metadata.get("priority", 30)))
+		"core_viewer":
+			_render_chat_line(user, text, Color(0.65, 0.95, 1.0))
+			_spawn_danmaku(text, Color(0.65, 0.95, 1.0))
+			_enqueue_llm(user, text, int(metadata.get("priority", 10)))
 		_:
 			_render_chat_line(user, text, Color.WHITE)
 			_spawn_danmaku(text, Color.WHITE)
-			_enqueue_llm(user, text, int(metadata.get("priority", 1)))
 
 
 ## 渲染右侧弹幕列表中的一行消息，并自动滚动到底部。
@@ -199,6 +201,8 @@ func _try_send_next_llm_message() -> void:
 func _on_vtuber_presentation_completed(full_text: String) -> void:
 	_llm_busy = false
 	_show_anchor_text(full_text)
+	if barrage != null:
+		barrage.notify_anchor_reply(full_text)
 	_try_send_next_llm_message()
 
 
