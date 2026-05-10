@@ -1,8 +1,6 @@
 ---
 name: godot-gut-test
-description: >-
-  Use when writing unit or integration tests for Godot 4.x projects using the GUT (Godot Unit Testing) framework.
-  Triggers: "写测试", "添加测试", "单元测试", "GUT测试", "write test", "unit test", "integration test".
+description: Use when writing unit or integration tests for Godot 4.x projects using the GUT framework; also applies to 写测试, 添加测试, 单元测试, GUT测试, write test, unit test, and integration test requests.
 ---
 
 # GUT 测试编写指南

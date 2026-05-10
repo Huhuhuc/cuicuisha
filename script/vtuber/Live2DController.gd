@@ -3,6 +3,8 @@
 ## 通过 cubism_init 信号获取模型引用并初始化控制 LLM 管线。
 ## 对话完成后由 VtuberCharacter 调用 analyze_and_apply()，发起独立的 Function Calling 请求，
 ## 解析工具调用结果并驱动 GDCubismUserModel。失败时最多重试 2 次。
+##
+## 删除条件：当 Live2D 控制不再使用独立的 LLM+Function Calling 管线时。
 class_name Live2DController
 extends GDCubismEffectCustom
 
@@ -29,6 +31,8 @@ var debug_log: bool = false
 
 
 ## 模型初始化时触发，获取模型引用并加载控制配置。
+## [param model] 初始化完成的 Live2D 模型实例。
+## 删除条件：当 Live2D 控制器不再使用 GDCubismEffectCustom 生命周期时。
 func _on_cubism_init(model: GDCubismUserModel) -> void:
 	_model = model
 	_llm = Engine.get_main_loop().root.get_node("/root/LLM")
@@ -51,7 +55,9 @@ func _on_cubism_init(model: GDCubismUserModel) -> void:
 
 
 ## 模型卸载时触发，清理请求和工具。
-func _on_cubism_term(_model: GDCubismUserModel) -> void:
+## [param _m] 即将卸载的 Live2D 模型实例，当前未使用。
+## 删除条件：当 Live2D 控制器不再使用 GDCubismEffectCustom 生命周期时。
+func _on_cubism_term(_m: GDCubismUserModel) -> void:
 	if _current_request != null and not _current_request.is_done():
 		_current_request.cancel()
 	_current_request = null
@@ -59,15 +65,27 @@ func _on_cubism_term(_model: GDCubismUserModel) -> void:
 	_initialized = false
 
 
-func _on_cubism_prologue(_model: GDCubismUserModel, _delta: float) -> void:
+## Cubism 效果帧前回调，当前未使用。
+## [param _m] Live2D 模型实例。
+## [param _delta] 帧间隔时间（秒）。
+## 删除条件：当 GDCubismEffectCustom 不再要求实现此虚方法时。
+func _on_cubism_prologue(_m: GDCubismUserModel, _delta: float) -> void:
 	pass
 
 
-func _on_cubism_process(_model: GDCubismUserModel, _delta: float) -> void:
+## Cubism 效果帧处理回调，当前未使用。
+## [param _m] Live2D 模型实例。
+## [param _delta] 帧间隔时间（秒）。
+## 删除条件：当 GDCubismEffectCustom 不再要求实现此虚方法时。
+func _on_cubism_process(_m: GDCubismUserModel, _delta: float) -> void:
 	pass
 
 
-func _on_cubism_epilogue(_model: GDCubismUserModel, _delta: float) -> void:
+## Cubism 效果帧后回调，当前未使用。
+## [param _m] Live2D 模型实例。
+## [param _delta] 帧间隔时间（秒）。
+## 删除条件：当 GDCubismEffectCustom 不再要求实现此虚方法时。
+func _on_cubism_epilogue(_m: GDCubismUserModel, _delta: float) -> void:
 	pass
 
 
@@ -76,6 +94,7 @@ func _on_cubism_epilogue(_model: GDCubismUserModel, _delta: float) -> void:
 ## [param character_prompt] 角色的 system_prompt，注入上下文。
 ## [param recent_history] 最近的对话历史（由 VtuberCharacter 筛选传入）。
 ## [param on_complete] 两阶段完成回调，签名为 (error_msg: String) -> void。
+## 删除条件：当 Live2D 控制不再使用 Function Calling 时。
 func analyze_and_apply(full_text: String, character_prompt: String, recent_history: Array, on_complete: Callable) -> void:
 	if not _initialized:
 		push_warning("[Live2DController] 模型未初始化，跳过控制分析")
@@ -117,6 +136,7 @@ func analyze_and_apply(full_text: String, character_prompt: String, recent_histo
 
 
 ## 发送控制请求。首次调用和重试均使用此方法。
+## 删除条件：当控制请求发送逻辑与 analyze_and_apply 合并时。
 func _send_control_request() -> void:
 	# 取消当前进行中的请求
 	if _current_request != null and not _current_request.is_done():
@@ -136,6 +156,8 @@ func _send_control_request() -> void:
 
 
 ## 控制请求的流式回调（控制阶段不需要流式文本，忽略）。
+## [param _delta] LLM 流式返回的增量数据，当前未使用。
+## 删除条件：当控制 LLM 改为非流式请求时。
 func _on_control_chunk(_delta: Dictionary) -> void:
 	pass
 
@@ -143,12 +165,18 @@ func _on_control_chunk(_delta: Dictionary) -> void:
 ## 控制请求完成回调。
 ## 解析并执行 tool_calls（由 LLMConnect 自动处理 Function Calling 重入），
 ## 最终完成后通知 VtuberCharacter。
+## [param _full_text] LLM 完整回复文本，当前未使用。
+## [param _finish_reason] 停止原因，当前未使用。
+## [param _usage] token 用量字典，当前未使用。
+## 删除条件：当控制阶段完成回调逻辑简化或合并到统一完成处理器时。
 func _on_control_complete(_full_text: String, _finish_reason: String, _usage: Dictionary) -> void:
 	_current_request = null
 	_pending_on_complete.call("")
 
 
 ## 控制请求错误回调。失败时重试，最多 _max_retries 次。
+## [param msg] 错误信息。
+## 删除条件：当错误重试策略移至 LLMConnect 统一处理时。
 func _on_control_error(msg: String) -> void:
 	_current_request = null
 	_retry_count += 1

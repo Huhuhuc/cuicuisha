@@ -4,6 +4,8 @@
 ## 子类包括：
 ## 1. 玩家养成的 vtuber 角色（情感模块、可升级记忆系统）
 ## 2. 观众 NPC（给 vtuber 打分）
+##
+## 删除条件：当对话系统不再需要统一的角色基类（例如重构为 ECS 架构）时。
 
 @tool
 @abstract class_name BaseAICharacter
@@ -55,6 +57,7 @@ signal response_error(msg: String)
 
 
 ## 获取 autoload 单例并初始化对话历史，设置默认 provider/model。
+## 删除条件：当角色初始化流程不再依赖 _ready 生命周期时。
 func _ready() -> void:
 	# 编辑器模式不执行运行时逻辑
 	if Engine.is_editor_hint():
@@ -72,6 +75,7 @@ func _ready() -> void:
 ## [param provider_name] 目标 provider 名称，必须已注册。
 ## [param model_name] 目标模型名称，空则使用该 provider 的默认模型。
 ## 返回是否切换成功。
+## 删除条件：当 provider/model 切换逻辑移至统一的配置管理层时。
 func switch_provider(provider_name: String, model_name: String = "") -> bool:
 	var provider: ProviderManager.ProviderConfig = _llm.providers.get_provider(provider_name)
 	if provider == null:
@@ -97,12 +101,14 @@ func switch_provider(provider_name: String, model_name: String = "") -> bool:
 
 ## 注册一个工具，后续请求自动携带。
 ## [param tool] 要注册的工具对象。
+## 删除条件：当工具注册改为声明式（如通过配置文件）时。
 func register_tool(tool: LLMTool) -> void:
 	_tools.append(tool )
 
 
 ## 按名称移除已注册的工具。
 ## [param func_name] 工具的 function name。
+## 删除条件：当工具注册改为声明式（如通过配置文件）时。
 func remove_tool(func_name: String) -> void:
 	for i: int in range(_tools.size() - 1, -1, -1):
 		if _tools[i].name == func_name:
@@ -113,6 +119,7 @@ func remove_tool(func_name: String) -> void:
 ## 发送一条消息给 LLM 并等待回复。
 ## [param content] 用户输入文本。
 ## [param priority] 请求优先级，数值越大越优先。
+## 删除条件：当消息发送逻辑重构为独立的请求管理器时。
 func send_message(content: String, priority: int = 0) -> void:
 	# 取消当前进行中的请求
 	if _current_request != null and not _current_request.is_done():
@@ -140,12 +147,18 @@ func send_message(content: String, priority: int = 0) -> void:
 
 
 ## 默认的流式 delta 回调，提取 content 并 emit 信号。
+## [param delta] LLM 流式返回的增量数据，包含 content 字段。
+## 删除条件：当流式回调不再由角色类直接处理时。
 func _on_chunk(delta: Dictionary) -> void:
 	if delta.has("content") and delta["content"] != null:
 		chunk_received.emit(str(delta["content"]))
 
 
 ## 默认的完成回调，追加 assistant 消息到历史并记录实际 token 用量。
+## [param full_text] LLM 完整回复文本。
+## [param _finish_reason] 停止原因（如 "stop"），基类未使用。
+## [param usage] token 用量字典，包含 prompt_tokens、completion_tokens。
+## 删除条件：当完成回调逻辑重构为独立的响应处理器时。
 func _on_complete(full_text: String, _finish_reason: String, usage: Dictionary) -> void:
 	# 获取当次对话的 token 用量，加入历史
 	var completion_tokens := int(usage.get("completion_tokens", 0))
@@ -161,6 +174,8 @@ func _on_complete(full_text: String, _finish_reason: String, usage: Dictionary) 
 
 
 ## 默认的错误回调。
+## [param msg] 错误信息。
+## 删除条件：当错误处理改为统一的错误管理器时。
 func _on_error(msg: String) -> void:
 	_current_request = null
 	response_error.emit(msg)
@@ -169,6 +184,7 @@ func _on_error(msg: String) -> void:
 ## 默认上下文压缩机制：FIFO 删除最早的消息（保留 system_prompt）。
 ## 以当前 model 的 max_context 和角色软限制中较小值为准。当硬限制比软限制更严格时输出警告。
 ## 子类可重写实现高级压缩策略（如摘要压缩）。
+## 删除条件：当上下文压缩策略统一到 LLMConnect 层或改为摘要压缩时。
 func compress_history() -> void:
 	var effective_limit: int = max_context_length
 
@@ -213,6 +229,8 @@ func compress_history() -> void:
 
 ## 向 Inspector 注册 current_provider / current_model 为下拉框虚拟属性。
 ## 选项列表从 model_setting.cfg 动态读取。
+## 返回属性描述数组。
+## 删除条件：当编辑器 UI 改用插件或不再需要 Inspector 下拉框时。
 func _get_property_list() -> Array[Dictionary]:
 	var props: Array[Dictionary] = []
 	var providers: PackedStringArray = _get_config_providers()
@@ -235,6 +253,10 @@ func _get_property_list() -> Array[Dictionary]:
 
 
 ## 虚拟属性写入回调。provider 变更时自动重置 model 并刷新属性列表。
+## [param property] 属性名称。
+## [param value] 属性值。
+## 返回 true 表示已处理该属性，false 表示未处理。
+## 删除条件：当编辑器 UI 改用插件或不再需要 Inspector 下拉框时。
 func _set(property: StringName, value: Variant) -> bool:
 	if property == "current_provider":
 		_provider = str(value)
@@ -251,6 +273,9 @@ func _set(property: StringName, value: Variant) -> bool:
 
 
 ## 虚拟属性读取回调。
+## [param property] 属性名称。
+## 返回属性值，未识别的属性返回 null。
+## 删除条件：当编辑器 UI 改用插件或不再需要 Inspector 下拉框时。
 func _get(property: StringName) -> Variant:
 	if property == "current_provider":
 		return _provider
@@ -260,6 +285,8 @@ func _get(property: StringName) -> Variant:
 
 
 ## 通过静态解析获取所有 provider 名称列表。
+## 返回 provider 名称的字符串数组。
+## 删除条件：当编辑器 UI 改用插件或不再需要 Inspector 下拉框时。
 func _get_config_providers() -> PackedStringArray:
 	var parsed := ProviderManager.parse_config()
 	var result: PackedStringArray = []
@@ -270,6 +297,8 @@ func _get_config_providers() -> PackedStringArray:
 
 ## 通过静态解析获取指定 provider 下所有模型名称。
 ## [param provider_name] provider 名称。
+## 返回模型名称的字符串数组。
+## 删除条件：当编辑器 UI 改用插件或不再需要 Inspector 下拉框时。
 func _get_config_models(provider_name: String) -> PackedStringArray:
 	if provider_name == "":
 		return []

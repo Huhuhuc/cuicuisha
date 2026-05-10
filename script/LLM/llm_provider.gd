@@ -3,6 +3,8 @@
 ## 管理多个 Provider（如 DeepSeek、OpenRouter），每个 Provider 下可挂载多个模型。
 ## 支持运行时动态注册/注销 Provider 和查询模型配置。
 ## 所有 Provider 均走 OpenAI 兼容 /chat/completions 接口格式。
+##
+## 删除条件：当 LLM 接入层重构为统一的插件/适配器架构，不再需要手动 Provider 管理时。
 class_name ProviderManager
 extends RefCounted
 
@@ -12,6 +14,7 @@ extends RefCounted
 # ============================================================
 
 ## 单个模型的配置数据，包含性能等级和上下文窗口。
+## 删除条件：当模型配置结构变更（如增加新字段导致旧结构不兼容）时需同步更新。
 class ModelConfig:
 	extends RefCounted
 
@@ -28,6 +31,7 @@ class ModelConfig:
 # ============================================================
 
 ## 单个 Provider 的配置数据，包含 API 连接信息和旗下的模型列表。
+## 删除条件：当 Provider 配置结构变更（如增加认证方式导致旧结构不兼容）时需同步更新。
 class ProviderConfig:
 	extends RefCounted
 
@@ -56,6 +60,8 @@ var _default_provider: String = ""
 
 ## 注册一个 provider，同名覆盖（热更新配置）。返回是否成功。
 ## [param config] ProviderConfig 实例，name 不能为空。
+## 返回 [true] 注册成功，[false] 表示名称为空。
+## 删除条件：当 Provider 注册机制被重构为声明式或自动发现方式时。
 func register_provider(config: ProviderConfig) -> bool:
 	if config.name == "":
 		push_error("Provider 名称不能为空")
@@ -66,7 +72,8 @@ func register_provider(config: ProviderConfig) -> bool:
 
 ## 注销一个 provider。若为默认 provider 则同时清空默认值。
 ## [param name] 要注销的 provider 名称。
-## 返回是否成功（不存在则返回 false）。
+## 返回 [true] 注销成功，[false] 表示名称不存在。
+## 删除条件：当不再需要运行时动态注销 Provider 时。
 func unregister_provider(name: String) -> bool:
 	if not _providers.has(name):
 		return false
@@ -78,6 +85,8 @@ func unregister_provider(name: String) -> bool:
 
 ## 获取指定 provider 的配置，未找到返回 null。
 ## [param name] provider 名称。
+## 返回匹配的 [ProviderConfig]，不存在则返回 [null]。
+## 删除条件：当 Provider 查询机制变更时。
 func get_provider(name: String) -> ProviderConfig:
 	if _providers.has(name):
 		return _providers[name]
@@ -85,6 +94,7 @@ func get_provider(name: String) -> ProviderConfig:
 
 
 ## 返回所有已注册 provider 的名称列表。
+## 删除条件：当 Provider 列表查询不再需要时。
 func list_providers() -> PackedStringArray:
 	var names: PackedStringArray = []
 	for key: String in _providers:
@@ -94,7 +104,8 @@ func list_providers() -> PackedStringArray:
 
 ## 设置全局默认 provider。
 ## [param name] 要设为默认的 provider 名称，必须已注册。
-## 返回是否成功。
+## 返回 [true] 设置成功，[false] 表示名称未注册。
+## 删除条件：当默认 Provider 选择机制变更（如改为按模型自动路由）时。
 func set_default_provider(name: String) -> bool:
 	if not _providers.has(name):
 		push_error("Provider '%s' 未注册" % name)
@@ -104,12 +115,16 @@ func set_default_provider(name: String) -> bool:
 
 
 ## 获取全局默认 provider 名称。
+## 返回默认 provider 名称字符串，未设置时返回空字符串。
+## 删除条件：当默认 Provider 查询机制变更时。
 func get_default_provider() -> String:
 	return _default_provider
 
 
 ## 返回指定 provider 下的所有模型名称。
 ## [param provider_name] provider 名称。
+## 返回模型名称数组，Provider 不存在时返回空数组。
+## 删除条件：当模型列表查询不再需要时。
 func list_models(provider_name: String) -> PackedStringArray:
 	var p: ProviderConfig = get_provider(provider_name)
 	if p == null:
@@ -123,6 +138,8 @@ func list_models(provider_name: String) -> PackedStringArray:
 ## 获取指定 provider 下指定模型的配置，未找到返回 null。
 ## [param provider_name] provider 名称。
 ## [param model_name] 模型名称。
+## 返回匹配的 [ModelConfig]，不存在则返回 [null]。
+## 删除条件：当模型配置查询机制变更时。
 func get_model_config(provider_name: String, model_name: String) -> ModelConfig:
 	var p: ProviderConfig = get_provider(provider_name)
 	if p == null:
@@ -134,6 +151,8 @@ func get_model_config(provider_name: String, model_name: String) -> ModelConfig:
 
 ## 获取指定 provider 的默认模型名称。
 ## [param provider_name] provider 名称。
+## 返回默认模型名称字符串，Provider 不存在时返回空字符串。
+## 删除条件：当默认模型查询机制变更时。
 func get_default_model(provider_name: String) -> String:
 	var p: ProviderConfig = get_provider(provider_name)
 	if p == null:
@@ -158,6 +177,7 @@ const SECRETS_CFG: String = "res://config/model_secrets.local.cfg"
 ## providers（{name: {"base_url", "default_model"}}）、
 ## models（{pname: {mname: {"performance_level", "max_context"}}}）。
 ## 加载失败返回空 Dictionary。
+## 删除条件：当配置文件格式变更或改用其他配置加载方案（如 Resource）时。
 static func parse_config(path: String = "") -> Dictionary:
 	if path == "":
 		path = PUBLIC_CFG
@@ -202,7 +222,8 @@ static func parse_config(path: String = "") -> Dictionary:
 
 ## 从配置文件加载所有 provider 和模型，并合并密钥。
 ## [param on_settings_loaded] 回调，签名为 [(max_concurrent: int) -> void]，用于将全局设置回传给调用者。
-## 返回是否成功加载。
+## 返回 [true] 加载成功，[false] 表示配置文件读取失败或未注册任何 Provider。
+## 删除条件：当配置加载方式重构（如改为 Resource 或 JSON）时。
 func load_from_config(on_settings_loaded: Callable = Callable()) -> bool:
 	var parsed: Dictionary = ProviderManager.parse_config(PUBLIC_CFG)
 	if parsed.is_empty():

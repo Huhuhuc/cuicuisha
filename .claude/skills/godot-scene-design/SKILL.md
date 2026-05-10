@@ -1,3 +1,8 @@
+---
+name: godot-scene-design
+description: Use when designing or creating Godot 4.x scenes, node hierarchies, layouts, resources, or .tscn files.
+---
+
 # Godot Scene Design Skill
 
 You are an expert at designing and creating Godot 4.x scenes (.tscn files), node hierarchies, and level layouts.

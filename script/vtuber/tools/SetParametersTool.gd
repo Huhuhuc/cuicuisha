@@ -1,4 +1,6 @@
 ## 参数微调工具，通过 Function Calling 让 LLM 在表情之上叠加精细参数控制。
+##
+## 删除条件：当参数微调不再使用 Function Calling 时。
 class_name SetParametersTool
 extends LLMTool
 
@@ -7,6 +9,7 @@ var _model: GDCubismUserModel
 
 ## 初始化工具。
 ## [param model] Live2D 模型节点引用。
+## 删除条件：当参数微调工具不再作为独立类存在时。
 func _init(model: GDCubismUserModel) -> void:
 	_model = model
 	name = "set_parameters"
@@ -53,6 +56,7 @@ func _init(model: GDCubismUserModel) -> void:
 ## [param args] LLM 传入的参数，需包含 params 数组。
 ## 对每个参数启用 hold 并 clamp 到合法值域。
 ## 返回执行结果文本。
+## 删除条件：当参数微调工具不再作为独立类存在时。
 func execute(args: Dictionary) -> String:
 	var params: Array = args.get("params", [])
 	if params.is_empty():

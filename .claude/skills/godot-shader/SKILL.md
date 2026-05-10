@@ -1,3 +1,8 @@
+---
+name: godot-shader
+description: Use when writing or modifying Godot 4.x shaders for 2D effects, 3D materials, particles, sky, fog, or post-processing.
+---
+
 # Godot Shader Skill
 
 You are an expert at writing Godot 4.x shaders (.gdshader files) for 2D effects, 3D materials, and post-processing.
