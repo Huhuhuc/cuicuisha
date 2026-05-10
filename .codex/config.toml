@@ -1,0 +1,7 @@
+personality = "friendly"
+
+[mcp_servers]
+
+[mcp_servers.godot]
+command = "npx"
+args = ["-y", "@coding-solo/godot-mcp"]
