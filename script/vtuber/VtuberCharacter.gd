@@ -8,9 +8,14 @@
 extends "res://script/vtuber/BaseCharacterLLM.gd"
 
 @export_file_path("*.cfg")
-var config_path: String = "res://config/vtuber_config.cfg"
+var config_path: String = "res://config/vtuber.cfg"
 
 @export var label: Label
+@export var fake_stream_enabled: bool = true
+@export_range(1.0, 80.0, 1.0)
+var fake_stream_chars_per_second: float = 20.0
+@export_range(0.0, 1.0, 0.01)
+var fake_stream_punctuation_pause: float = 0.18
 
 
 ## Live2D 表现阶段完成后触发，供父级 UI 更新最终字幕。
@@ -21,6 +26,12 @@ var _live2d_controller: Live2DController = null
 
 ## 第一阶段流式文本缓冲，两阶段完成后统一输出到 UI。
 var _response_buffer: String = ""
+var _final_response_text: String = ""
+var _displayed_text: String = ""
+var _fake_stream_started: bool = false
+var _fake_stream_finished: bool = false
+var _control_finished: bool = false
+var _presentation_finished: bool = true
 
 
 ## 初始化角色配置、加载提示词并查找 Live2D 控制器。
@@ -31,12 +42,16 @@ func _ready() -> void:
 		return
 	# 从配置文件加载对话提示词
 	var config: ConfigFile = ConfigFile.new()
-	config.load(config_path)
+	var err: int = config.load(config_path)
+	if err != OK:
+		push_warning("VTuber 配置加载失败，使用默认提示词: %s (%s)" % [config_path, error_string(err)])
 	self.system_prompt = config.get_value("prompt", "default_system_prompt")
 	super._ready()
 
 	# 查找场景中的 Live2D 控制器节点
 	_live2d_controller = get_node_or_null("GDCubismUserModel/Live2dController")
+	if _live2d_controller != null and not _live2d_controller.expression_started.is_connected(_on_expression_started):
+		_live2d_controller.expression_started.connect(_on_expression_started)
 
 
 ## 从外部 UI 提交用户或弹幕文本。
@@ -44,9 +59,18 @@ func _ready() -> void:
 ## [param priority] 请求优先级，默认 0。
 ## 删除条件：当输入提交接口重构为统一的事件总线时。
 func submit_chat_message(new_text: String, priority: int = 0) -> void:
+	if not _presentation_finished:
+		response_error.emit("角色表现仍在进行中，拒绝覆盖当前字幕")
+		return
 	if debug_log:
 		print("输入: %s" % new_text)
 	_response_buffer = ""
+	_final_response_text = ""
+	_displayed_text = ""
+	_fake_stream_started = false
+	_fake_stream_finished = false
+	_control_finished = false
+	_presentation_finished = false
 	if label != null:
 		label.text = "响应中...."
 	send_message(new_text, priority)
@@ -59,14 +83,11 @@ func _on_line_edit_text_submitted(new_text: String) -> void:
 	submit_chat_message(new_text)
 
 
-## 流式 delta 回调，累积文本并实时更新字幕。
+## 流式 delta 回调，仅累积文本；字幕由表情启动后的假流式统一呈现。
 ## [param delta] 增量文本。
 ## 删除条件：当流式呈现逻辑移至独立的 UI 控制器时。
 func _on_chunk_received(delta: String) -> void:
 	_response_buffer += delta
-	# 流式输出期间实时更新字幕
-	if label != null:
-		label.text = _response_buffer
 
 
 ## 对话完成回调，记录日志并触发 Live2D 控制分析。
@@ -78,36 +99,103 @@ func _on_complete(full_text: String, _finish_reason: String, usage: Dictionary) 
 	if debug_log:
 		print("[对话LLM] 完成: %s" % full_text)
 	super._on_complete(full_text, _finish_reason, usage)
+	_final_response_text = _response_buffer if _response_buffer != "" else full_text
 
 	# 触发 Live2D 控制分析
 	if _live2d_controller != null:
 		var recent: Array = []
 		var rounds: int = _live2d_controller._context_rounds
-		var start_idx: int = maxi(1, history.size() - rounds * 2)
-		for i: int in range(start_idx, history.size()):
+		var end_idx: int = maxi(1, history.size() - 1)
+		var start_idx: int = maxi(1, end_idx - rounds * 2)
+		for i: int in range(start_idx, end_idx):
 			recent.append(history[i])
 		_live2d_controller.debug_log = debug_log
 		_live2d_controller.analyze_and_apply(full_text, system_prompt, recent, _on_control_complete)
 	else:
-		_finish_presentation()
+		_control_finished = true
+		_start_fake_stream_if_needed()
 
 
 ## 控制阶段完成回调。两阶段均完成，文本和表情同步呈现。
 ## [param error_msg] 错误信息，空字符串表示成功。
 ## 删除条件：当两阶段管线的编排逻辑移至独立的管线管理器时。
 func _on_control_complete(error_msg: String = "") -> void:
+	_control_finished = true
 	if error_msg != "":
 		push_warning("Live2D控制失败: %s，仅输出文本" % error_msg)
 	elif debug_log:
 		print("[Live2D控制] 表情/动作已应用")
-	_finish_presentation()
+	_start_fake_stream_if_needed()
+	_try_finish_presentation()
 
 
 ## 两阶段完成后统一呈现文本并发射信号。
 ## 删除条件：当呈现完成逻辑与 UI 控制器合并时。
 func _finish_presentation() -> void:
-	var final_text := _response_buffer
+	if _presentation_finished:
+		return
+	_presentation_finished = true
+	var final_text := _displayed_text if _displayed_text != "" else _final_response_text
 	if label != null:
 		label.text = final_text
 	_response_buffer = ""
+	_final_response_text = ""
+	_displayed_text = ""
 	presentation_completed.emit(final_text)
+
+
+## 表情启动后开始假流式字幕。
+## [param _expression_id] 已启动的表情 ID。
+## 删除条件：当字幕不再需要与 Live2D 表情启动同步时。
+func _on_expression_started(_expression_id: String) -> void:
+	_start_fake_stream_if_needed()
+
+
+## 启动假流式输出；已启动时保持幂等。
+## 删除条件：当字幕呈现迁移到专用字幕组件时。
+func _start_fake_stream_if_needed() -> void:
+	if _fake_stream_started:
+		return
+	_fake_stream_started = true
+	if not fake_stream_enabled:
+		_displayed_text = _final_response_text
+		_fake_stream_finished = true
+		if label != null:
+			label.text = _displayed_text
+		_try_finish_presentation()
+		return
+	_run_fake_stream()
+
+
+## 按配置逐字显示完整回复。
+## 删除条件：当使用真实语音/字幕时间轴驱动时。
+func _run_fake_stream() -> void:
+	_displayed_text = ""
+	if label != null:
+		label.text = ""
+	for i: int in range(_final_response_text.length()):
+		var ch: String = _final_response_text.substr(i, 1)
+		_displayed_text += ch
+		if label != null:
+			label.text = _displayed_text
+		var delay: float = 1.0 / maxf(fake_stream_chars_per_second, 1.0)
+		if _is_pause_character(ch):
+			delay += fake_stream_punctuation_pause
+		await get_tree().create_timer(delay).timeout
+	_fake_stream_finished = true
+	_try_finish_presentation()
+
+
+## 判断字符是否需要额外停顿。
+## [param ch] 当前显示字符。
+## 返回 true 表示标点停顿。
+## 删除条件：当字幕节奏由配置表或语音时间轴驱动时。
+func _is_pause_character(ch: String) -> bool:
+	return ["，", "。", "！", "？", ",", ".", "!", "?", "\n"].has(ch)
+
+
+## 当控制阶段和字幕阶段都完成时发射最终完成信号。
+## 删除条件：当两阶段管线迁移到独立状态机类时。
+func _try_finish_presentation() -> void:
+	if _control_finished and _fake_stream_finished:
+		_finish_presentation()

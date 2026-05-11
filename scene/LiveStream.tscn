@@ -1,11 +1,10 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://7wjxncfhp0bf"]
 
-[ext_resource type="Script" path="res://script/livestream/LiveStream.gd" id="1_livestream"]
-[ext_resource type="Script" path="res://script/livestream/LocalSimulator.gd" id="2_simulator"]
-[ext_resource type="Script" path="res://script/vtuber/VtuberCharacter.gd" id="3_n5hp2"]
-[ext_resource type="PackedScene" path="res://scene/Vtuber.tscn" id="3_vtuber"]
-[ext_resource type="Script" path="res://script/livestream/BarrageHub.gd" id="4_barrage_hub"]
-[ext_resource type="Script" path="res://script/audience/CoreAudienceCharacter.gd" id="5_core_audience"]
+[ext_resource type="Script" uid="uid://borxbwsadtsrj" path="res://script/livestream/LiveStream.gd" id="1_livestream"]
+[ext_resource type="Script" uid="uid://cqdlp3mwxjamy" path="res://script/livestream/LocalSimulator.gd" id="2_simulator"]
+[ext_resource type="PackedScene" uid="uid://cy5o8gh0v0yl6" path="res://scene/Vtuber.tscn" id="3_vtuber"]
+[ext_resource type="Script" uid="uid://buqiacgs586ct" path="res://script/livestream/BarrageHub.gd" id="4_barrage_hub"]
+[ext_resource type="Script" uid="uid://cc52c23ax35nu" path="res://script/audience/CoreAudienceCharacter.gd" id="5_core_audience"]
 
 [sub_resource type="GDScript" id="GDScript_nfws5"]
 script/source = "extends Label
@@ -77,8 +76,8 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_font_sizes/font_size = 14
 theme_override_colors/font_shadow_color = Color(0, 0, 0, 1)
+theme_override_font_sizes/font_size = 14
 text = "好感度: 0"
 horizontal_alignment = 1
 vertical_alignment = 1
@@ -90,24 +89,15 @@ custom_minimum_size = Vector2(0, 640)
 layout_mode = 2
 size_flags_vertical = 3
 
-[node name="虚拟主播" type="Control" parent="主布局/左侧面板/直播画面" unique_id=720220553 node_paths=PackedStringArray("label") instance=ExtResource("3_vtuber")]
+[node name="虚拟主播" parent="主布局/左侧面板/直播画面" unique_id=720220553 node_paths=PackedStringArray("label") instance=ExtResource("3_vtuber")]
 unique_name_in_owner = true
-clip_contents = true
 layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
 offset_left = 431.0
 offset_top = -8.0
 offset_right = 431.0
 offset_bottom = -8.0
-grow_horizontal = 2
-grow_vertical = 2
-script = ExtResource("3_n5hp2")
-config_path = "res://config/vtuber.cfg"
 label = NodePath("../字幕区")
-current_provider = "DeepSeek"
-current_model = "deepseek-v4-flash"
+debug_log = true
 
 [node name="字幕区" type="Label" parent="主布局/左侧面板/直播画面" unique_id=2002754719]
 unique_name_in_owner = true
@@ -200,6 +190,3 @@ script = ExtResource("2_simulator")
 layout_mode = 3
 anchors_preset = 0
 script = ExtResource("5_core_audience")
-current_provider = ""
-current_model = ""
-

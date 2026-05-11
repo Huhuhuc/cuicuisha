@@ -8,6 +8,11 @@
 class_name Live2DController
 extends GDCubismEffectCustom
 
+## 表情工具成功执行后触发，供字幕假流式开始同步使用。
+signal expression_started(expression_id: String)
+
+const DEFAULT_CONTROL_SYSTEM_PROMPT: String = "你是一个虚拟主播的表情与动作控制专家。根据角色正在说的话调用工具控制表情和动作。必须优先调用 set_expression 选择一个表情；可按需调用 set_motion 和 set_parameters；回复只需调用工具，不需要输出其他文本。"
+
 ## 配置文件路径，可在 Inspector 中设置。
 @export_file_path("*.cfg")
 var config_path: String = "res://config/vtuber.cfg"
@@ -25,6 +30,7 @@ var _max_retries: int = 2
 var _pending_on_complete: Callable
 var _pending_messages: Array = []
 var _initialized: bool = false
+var _expression_started_this_round: bool = false
 
 ## 由 VtuberCharacter 传入，控制是否输出调试日志。
 var debug_log: bool = false
@@ -39,15 +45,20 @@ func _on_cubism_init(model: GDCubismUserModel) -> void:
 
 	# 读取控制模型配置
 	var config := ConfigFile.new()
-	config.load(config_path)
+	var err: int = config.load(config_path)
+	if err != OK:
+		push_warning("[Live2DController] 控制配置加载失败: %s (%s)" % [config_path, error_string(err)])
 	_provider = config.get_value("control_model", "provider", "")
 	_model_name = config.get_value("control_model", "model", "")
 	_context_rounds = int(config.get_value("control_model", "context_rounds", 2))
 	_system_prompt = config.get_value("control_prompt", "system_prompt", "")
+	if _system_prompt.strip_edges() == "":
+		_system_prompt = DEFAULT_CONTROL_SYSTEM_PROMPT
+		push_warning("[Live2DController] control_prompt.system_prompt 为空，使用内置默认控制提示词")
 
 	# 注册工具
 	_tools.clear()
-	_tools.append(SetExpressionTool.new(model))
+	_tools.append(SetExpressionTool.new(model, Callable(self, "_on_expression_started")))
 	_tools.append(SetMotionTool.new(model))
 	_tools.append(SetParametersTool.new(model))
 
@@ -101,18 +112,9 @@ func analyze_and_apply(full_text: String, character_prompt: String, recent_histo
 		on_complete.call("模型未初始化")
 		return
 
-	# 组装上下文消息
-	var context_text: String = "## 角色设定\n%s\n\n" % character_prompt
-
-	if not recent_history.is_empty():
-		context_text += "## 近期对话\n"
-		for msg in recent_history:
-			if msg is LLMMessage:
-				var role_label: String = "用户" if msg.role == "user" else "角色"
-				context_text += "%s: %s\n" % [role_label, msg.content]
-		context_text += "\n"
-
-	context_text += "## 当前发言\n角色说: \"%s\"\n\n请根据以上内容，选择最合适的表情和动作。" % full_text
+	_expression_started_this_round = false
+	_reset_parameter_holds()
+	var context_text: String = build_control_context_text(full_text, character_prompt, recent_history)
 
 	var messages: Array = [
 		{"role": "system", "content": _system_prompt},
@@ -187,3 +189,45 @@ func _on_control_error(msg: String) -> void:
 	else:
 		push_warning("[Live2DController] 控制请求重试 %d 次后仍失败: %s" % [_max_retries, msg])
 		_pending_on_complete.call("控制请求失败(重试%d次): %s" % [_max_retries, msg])
+
+
+## 表情工具执行成功回调。
+## [param expression_id] 已启动的表情 ID。
+## 删除条件：当字幕同步不再依赖表情启动事件时。
+func _on_expression_started(expression_id: String) -> void:
+	if _expression_started_this_round:
+		return
+	_expression_started_this_round = true
+	if debug_log:
+		print("[Live2D控制] 表情已启动: %s" % expression_id)
+	expression_started.emit(expression_id)
+
+
+## 清理上一轮参数 hold，避免表情微调跨轮残留。
+## 删除条件：当参数控制改由动画状态机统一管理时。
+func _reset_parameter_holds() -> void:
+	if _model == null:
+		return
+	for param in _model.get_parameters():
+		param.hold = false
+
+
+## 构建控制 LLM 的用户上下文。
+## [param full_text] 当前发言。
+## [param character_prompt] 角色设定。
+## [param recent_history] 不包含当前 assistant 的近期历史。
+## 返回控制 LLM user 消息内容。
+## 删除条件：当控制上下文模板迁移到配置文件或 PromptBuilder 时。
+static func build_control_context_text(full_text: String, character_prompt: String, recent_history: Array) -> String:
+	var context_text: String = "## 角色设定\n%s\n\n" % character_prompt
+
+	if not recent_history.is_empty():
+		context_text += "## 近期对话\n"
+		for msg in recent_history:
+			if msg is LLMMessage:
+				var role_label: String = "用户" if msg.role == "user" else "角色"
+				context_text += "%s: %s\n" % [role_label, msg.content]
+		context_text += "\n"
+
+	context_text += "## 当前发言\n```\n%s\n```\n\n请根据以上内容，选择最合适的表情和动作。" % full_text
+	return context_text

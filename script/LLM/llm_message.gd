@@ -45,33 +45,33 @@ func _to_string() -> String:
 # ============================================================
 
 ## 构造 system 角色消息。
-## [param content] 系统指令文本。
+## [param p_content] 系统指令文本。
 ## 返回 OpenAI 格式的 system 消息字典。
 ## 删除条件：当消息格式不再采用 OpenAI 标准时。
-static func system(content: String) -> Dictionary:
-	return {"role": "system", "content": content}
+static func system(p_content: String) -> Dictionary:
+	return {"role": "system", "content": p_content}
 
 
 ## 构造 user 角色消息。
-## [param content] 用户输入文本。
+## [param p_content] 用户输入文本。
 ## 返回 OpenAI 格式的 user 消息字典。
 ## 删除条件：当消息格式不再采用 OpenAI 标准时。
-static func user(content: String) -> Dictionary:
-	return {"role": "user", "content": content}
+static func user(p_content: String) -> Dictionary:
+	return {"role": "user", "content": p_content}
 
 
 ## 构造 assistant 角色消息。
-## [param content] 助手回复文本。
+## [param p_content] 助手回复文本。
 ## 返回 OpenAI 格式的 assistant 消息字典。
 ## 删除条件：当消息格式不再采用 OpenAI 标准时。
-static func assistant(content: String) -> Dictionary:
-	return {"role": "assistant", "content": content}
+static func assistant(p_content: String) -> Dictionary:
+	return {"role": "assistant", "content": p_content}
 
 
 ## 构造 tool 角色的结果消息。
 ## [param tool_call_id] 对应的工具调用 ID。
-## [param content] 工具执行结果。
+## [param p_content] 工具执行结果。
 ## 返回 OpenAI 格式的 tool 消息字典。
 ## 删除条件：当消息格式不再采用 OpenAI 标准时。
-static func tool_result(tool_call_id: String, content: String) -> Dictionary:
-	return {"role": "tool", "tool_call_id": tool_call_id, "content": content}
+static func tool_result(tool_call_id: String, p_content: String) -> Dictionary:
+	return {"role": "tool", "tool_call_id": tool_call_id, "content": p_content}

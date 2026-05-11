@@ -32,6 +32,8 @@ var history: Array[LLMMessage] = []
 
 ## 上一次 API 返回的 prompt_tokens，用于判断是否需要压缩。
 var last_prompt_tokens: int = 0
+## 本轮已追加但尚未收到回复的 user 消息索引，用于错误回滚。
+var _pending_user_message_index: int = -1
 
 ## 角色专属工具列表。
 var _tools: Array[LLMTool] = []
@@ -63,12 +65,14 @@ func _ready() -> void:
 	if Engine.is_editor_hint():
 		return
 	_llm = get_node("/root/LLM")
-	history.append(LLMMessage.new("system", system_prompt))
-	history_str.append(history[-1]._to_string())
-	# 使用全局默认 provider 及其默认模型
-	_provider = _llm.providers.get_default_provider()
+	if history.is_empty():
+		_append_history_message(LLMMessage.new("system", system_prompt))
+	# 使用场景导出的 provider/model；为空时回退到全局默认配置
+	if _provider == "":
+		_provider = _llm.providers.get_default_provider()
 	if _provider != "":
-		_model = _llm.providers.get_default_model(_provider)
+		if _model == "":
+			_model = _llm.providers.get_default_model(_provider)
 
 
 ## 切换当前角色使用的 provider 和模型。
@@ -121,16 +125,17 @@ func remove_tool(func_name: String) -> void:
 ## [param priority] 请求优先级，数值越大越优先。
 ## 删除条件：当消息发送逻辑重构为独立的请求管理器时。
 func send_message(content: String, priority: int = 0) -> void:
-	# 取消当前进行中的请求
 	if _current_request != null and not _current_request.is_done():
-		_current_request.cancel()
-	_current_request = null
+		response_error.emit("角色请求仍在进行中，拒绝覆盖当前回复")
+		return
 
 	# 追加用户消息
-	history.append(LLMMessage.new("user", content))
+	_pending_user_message_index = history.size()
+	_append_history_message(LLMMessage.new("user", content))
 
 	# 基于实际 token 数据压缩历史
 	compress_history()
+	_pending_user_message_index = _find_last_pending_user_index(content)
 
 	# 转换为 OpenAI 格式并发送
 	var dicts: Array = []
@@ -162,8 +167,8 @@ func _on_chunk(delta: Dictionary) -> void:
 func _on_complete(full_text: String, _finish_reason: String, usage: Dictionary) -> void:
 	# 获取当次对话的 token 用量，加入历史
 	var completion_tokens := int(usage.get("completion_tokens", 0))
-	history.append(LLMMessage.new("assistant", full_text, completion_tokens))
-	history_str.append(history[-1]._to_string())
+	_append_history_message(LLMMessage.new("assistant", full_text, completion_tokens))
+	_pending_user_message_index = -1
 
 	# 获取上次对话完的 prompt_tokens 用量，供下次对话压缩历史时参考
 	last_prompt_tokens = int(usage.get("prompt_tokens", 0))
@@ -177,6 +182,7 @@ func _on_complete(full_text: String, _finish_reason: String, usage: Dictionary) 
 ## [param msg] 错误信息。
 ## 删除条件：当错误处理改为统一的错误管理器时。
 func _on_error(msg: String) -> void:
+	_rollback_pending_user_message()
 	_current_request = null
 	response_error.emit(msg)
 
@@ -198,14 +204,66 @@ func compress_history() -> void:
 		else:
 			push_warning("当前 provider '%s' 和模型 '%s' 无法获取配置，使用角色软限制作为硬限制" % [_provider, _model])
 
-	if last_prompt_tokens <= effective_limit:
-		return
+	while history.size() > 1 and _estimate_history_tokens() > effective_limit:
+		_remove_history_at(1)
+		if history.size() > 1 and history[1].role == "assistant":
+			_remove_history_at(1)
 
-	# FIFO：从 index 1 开始删除（保留 index 0 的 system_prompt）
-	while history.size() > 1 and last_prompt_tokens > effective_limit:
-		history.remove_at(1)
-		history_str.remove_at(1)
-		last_prompt_tokens = max(0, last_prompt_tokens - 100)
+
+## 追加历史消息并同步调试字符串缓存。
+## [param message] 要追加的历史消息。
+## 删除条件：当历史存储迁移到专用 memory store 时。
+func _append_history_message(message: LLMMessage) -> void:
+	history.append(message)
+	history_str.append(message._to_string())
+
+
+## 删除指定历史项并同步调试字符串缓存。
+## [param index] 要删除的历史索引。
+## 删除条件：当历史存储迁移到专用 memory store 时。
+func _remove_history_at(index: int) -> void:
+	if index < 0 or index >= history.size():
+		return
+	history.remove_at(index)
+	_rebuild_history_str()
+
+
+## 重建导出用历史字符串，避免增删历史时错位。
+## 删除条件：当 history_str 不再导出或改由 Inspector 自定义渲染时。
+func _rebuild_history_str() -> void:
+	history_str.clear()
+	for msg: LLMMessage in history:
+		history_str.append(msg._to_string())
+
+
+## 估算当前历史消息 token 数。
+## 返回粗略 token 数。
+## 删除条件：当项目接入真实 tokenizer 时。
+func _estimate_history_tokens() -> int:
+	var dicts: Array = []
+	for msg: LLMMessage in history:
+		dicts.append(msg.to_openai_dict())
+	return LLMConnect.estimate_messages_tokens(dicts)
+
+
+## 查找本轮等待回复的 user 消息索引。
+## [param content] 本轮用户输入文本。
+## 返回找到的索引，未找到返回 -1。
+## 删除条件：当请求上下文对象显式记录待回复消息时。
+func _find_last_pending_user_index(content: String) -> int:
+	for i: int in range(history.size() - 1, 0, -1):
+		if history[i].role == "user" and history[i].content == content:
+			return i
+	return -1
+
+
+## 请求失败时回滚本轮未完成 user 消息，避免污染后续上下文。
+## 删除条件：当请求生命周期与消息历史拆成事务对象时。
+func _rollback_pending_user_message() -> void:
+	if _pending_user_message_index > 0 and _pending_user_message_index < history.size():
+		if history[_pending_user_message_index].role == "user":
+			_remove_history_at(_pending_user_message_index)
+	_pending_user_message_index = -1
 
 
 # ============================================================

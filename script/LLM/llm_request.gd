@@ -62,6 +62,12 @@ var _on_error: Callable = Callable()
 var _error_msg: String = ""
 ## API 返回的 token 用量。
 var _usage: Dictionary = {}
+## 工具调用重入次数，防止模型持续返回 tool_calls 导致无限循环。
+var _tool_call_rounds: int = 0
+## 单次请求允许的最大工具调用重入次数。
+var _max_tool_call_rounds: int = 4
+## 请求是否已经真正启动 HTTP 连接。
+var _started: bool = false
 
 ## 缓存的请求路径。
 var _req_path: String = ""
@@ -71,7 +77,7 @@ var _req_headers: PackedStringArray = []
 var _req_body: String = ""
 
 
-## 初始化并发起 HTTP 连接。由 [LLMConnect.start_chat] 内部调用。
+## 初始化请求数据。由 [LLMConnect.start_chat] 内部调用，进入活跃队列后再启动连接。
 ## [param llm_connect] 所属的 LLMConnect 单例。
 ## [param messages] OpenAI 格式消息数组。
 ## [param tools] 本次请求的工具列表。
@@ -105,6 +111,15 @@ func _init_request(
 	_priority = priority
 	_pending_messages = messages.duplicate(true)
 	_pending_tools = tools
+	state = State.IDLE
+
+
+## 启动 HTTP 连接。排队请求只有被调度为活跃请求后才会调用。
+## 删除条件：当请求生命周期统一迁移到异步任务管理器时。
+func start() -> void:
+	if _started or is_done():
+		return
+	_started = true
 	_start_request()
 
 
@@ -166,7 +181,7 @@ func _start_request() -> void:
 ## 推进请求状态机一步。应在每帧调用一次。
 ## 删除条件：当请求驱动方式从帧轮询改为异步回调时。
 func tick() -> void:
-	if state == State.COMPLETED or state == State.ERROR or state == State.TOOL_CALLING:
+	if not _started or state == State.IDLE or state == State.COMPLETED or state == State.ERROR or state == State.TOOL_CALLING:
 		return
 
 	_http.poll()
@@ -368,6 +383,9 @@ func _check_tool_calls() -> void:
 	if _tool_calls.is_empty():
 		_complete()
 		return
+	if _tool_call_rounds >= _max_tool_call_rounds:
+		_set_error("工具调用超过最大重入次数: %d" % _max_tool_call_rounds)
+		return
 
 	state = State.TOOL_CALLING
 	_execute_tool_calls()
@@ -376,6 +394,7 @@ func _check_tool_calls() -> void:
 ## 按 function_name 查找对应工具并执行，将结果追加到消息后重新发起请求。
 ## 删除条件：当工具执行流程变更（如改为异步执行）时。
 func _execute_tool_calls() -> void:
+	_tool_call_rounds += 1
 	var assistant_msg: Dictionary = {
 		"role": "assistant",
 		"tool_calls": [],
@@ -396,9 +415,15 @@ func _execute_tool_calls() -> void:
 		var tool: LLMTool = _find_tool(tc.function_name)
 		if tool != null:
 			result = tool.execute(tc.function_arguments)
+		else:
+			result = "错误：未找到工具 '%s'" % tc.function_name
+			push_warning("[LLMRequest] 未找到工具: %s" % tc.function_name)
 		_pending_messages.append(tc.to_result_message(result))
 
 	_tool_calls.clear()
+	if _connect == null or _provider == null:
+		state = State.COMPLETED
+		return
 	_start_request()
 
 
@@ -420,8 +445,9 @@ func _complete() -> void:
 	state = State.COMPLETED
 	if _on_complete.is_valid():
 		_on_complete.call(_full_content, _finish_reason, _usage)
-	_connect._on_request_finished(self)
-	_connect.request_completed.emit(self)
+	if _connect != null:
+		_connect._on_request_finished(self)
+		_connect.request_completed.emit(self)
 
 
 ## 设置错误状态，触发错误回调与信号。
@@ -433,8 +459,9 @@ func _set_error(msg: String) -> void:
 	state = State.ERROR
 	if _on_error.is_valid():
 		_on_error.call(msg)
-	_connect._on_request_finished(self)
-	_connect.request_error.emit(self, msg)
+	if _connect != null:
+		_connect._on_request_finished(self)
+		_connect.request_error.emit(self, msg)
 
 
 ## 取消当前请求，关闭底层连接。
@@ -444,7 +471,8 @@ func cancel() -> void:
 	if _http != null:
 		_http.close()
 	state = State.COMPLETED
-	_connect._on_request_finished(self)
+	if _connect != null:
+		_connect._on_request_finished(self)
 
 
 ## 请求是否已终止（完成、错误或取消）。
