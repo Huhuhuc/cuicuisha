@@ -1,0 +1,3 @@
+display_name: "Cuicuisha Plan Docs"
+short_description: "Superpowers-style plans for cuicuisha"
+default_prompt: "Use $cuicuisha-plan-docs to write or revise a cuicuisha implementation plan with Chinese plan defaults, no-test constraints, and MCP-first Godot validation."

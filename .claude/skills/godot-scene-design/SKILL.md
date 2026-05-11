@@ -1,15 +1,22 @@
 ---
 name: godot-scene-design
-description: Use when designing or creating Godot 4.x scenes, node hierarchies, layouts, resources, or .tscn files.
+description: Use when designing Godot 4.x scene architecture, node hierarchies, layouts, and resource choices. In this project it is a design/reference skill only: actual .tscn creation or modification should be done through godot-interactive and Godot MCP unless MCP is unavailable and the fallback is explicitly recorded.
 ---
 
 # Godot Scene Design Skill
 
-You are an expert at designing and creating Godot 4.x scenes (.tscn files), node hierarchies, and level layouts.
+You are an expert at designing Godot 4.x scene structure, node hierarchies, and level layouts. In this project, this skill produces scene design decisions; it is not the default path for editing serialized `.tscn` files.
+
+## Project Boundary
+
+- Use this skill to choose root node types, child hierarchy, layout containers, resource boundaries, and scene composition patterns.
+- For actual `.tscn` creation or modification, hand the design to `godot-interactive` and use the currently available `mcp__godot__*` tools.
+- Do not manually write or rewrite `.tscn` unless Godot MCP is unavailable, a narrow text-only edit is safer than the MCP surface, or the user explicitly asks for file editing. Record the fallback reason.
+- When the task mixes script and scene work, use `godot-gdscript-guide` for `.gd` code and `godot-interactive` for scene/node operations.
 
 ## Scene File Format (TSCN)
 
-Godot uses a text-based scene format that's highly readable and AI-friendly.
+Godot uses a text-based scene format, but this project treats `.tscn` as fragile serialized state. The examples below are for reading and reasoning, not a default instruction to hand-edit scene files.
 
 ### Basic Structure
 ```ini

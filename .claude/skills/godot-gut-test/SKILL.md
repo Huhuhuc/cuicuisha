@@ -1,9 +1,15 @@
 ---
 name: godot-gut-test
-description: Use when writing unit or integration tests for Godot 4.x projects using the GUT framework; also applies to 写测试, 添加测试, 单元测试, GUT测试, write test, unit test, and integration test requests.
+description: Use only when the user explicitly asks to write, add, run, or review Godot 4.x GUT tests; also applies to 写测试, 添加测试, 单元测试, GUT测试, write test, unit test, and integration test requests. Do not add tests when the user says 不要写test, 不用写test, or no tests.
 ---
 
 # GUT 测试编写指南
+
+## 触发边界
+
+- 只有用户明确要求写测试、添加测试、运行测试、GUT 测试、单元测试或集成测试时才使用本 skill。
+- 如果用户说“不要写test”“不用写test”“no tests”，不得新增 GUT 文件、测试任务或测试验收项。
+- 纯场景运行、MCP 调试输出、脚本解析检查不等同于 GUT 测试；这些优先按 `godot-interactive` 的验证协议处理。
 
 ## 项目约定
 

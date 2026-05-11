@@ -1,6 +1,6 @@
 ---
 name: godot-gdscript-guide
-description: Use when writing or reviewing GDScript code — covers naming conventions, type hints, signals, script structure order, and common anti-patterns in Godot 4.x projects
+description: Use when writing or reviewing GDScript code in Godot 4.x projects — covers naming conventions, type hints, signals, script structure order, and common anti-patterns. Do not use as the primary skill for scene/node hierarchy editing; use godot-interactive or godot-scene-design for that.
 ---
 
 # Godot GDScript 编写规范
@@ -10,11 +10,10 @@ Godot 4.x GDScript 编码标准与架构模式参考。仅覆盖 GDScript（不�
 ## 适用场景
 
 - 编写或审查 GDScript 代码
-- 创建/组织 Godot 场景和节点层级
 - 实现状态机、对象池、存档系统等模式
 - Godot 模式或 GDScript 惯用法相关问题
 
-**不适用于：** Godot 中的 C#、Godot 3.x、GDExtension/C++、编辑器插件。
+**不适用于：** Godot 中的 C#、Godot 3.x、GDExtension/C++、编辑器插件、场景/节点层级编辑。场景结构变更使用 `godot-interactive`，场景方案设计使用 `godot-scene-design`。
 
 ## Naming Conventions
 

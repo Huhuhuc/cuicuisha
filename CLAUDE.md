@@ -92,19 +92,21 @@ third_party/     # git 子模块（gd_cubism、live-scene）
 - **API 密钥**：绝对不提交 `config/model_secrets.local.cfg`，密钥仅存于本地
 - **Live2D 资源**：模型文件在 `assets/model3/`，通过 gd_cubism GDExtension 加载
 - **场景文件 (.tscn)**：结构复杂，优先使用 MCP 工具操作，避免手动编辑
+- **Godot 验证协议**：场景、节点、运行、截图、调试输出优先走 Godot MCP；仅在 MCP 不满足前置条件、CI 批处理、无编辑器环境、或用户明确要求时使用 headless Godot，并在结果中说明 fallback 原因
 - **编辑器 vs 运行时**：`BaseAICharacter` 使用 `@tool`，`Engine.is_editor_hint()` 区分编辑器和运行时逻辑
 - **上下文压缩**：FIFO 删除最早消息（保留 system_prompt），以模型硬限制和角色软限制中较小值为准
 - **并发控制**：LLM 请求全局并发限制（默认 3），溢出进入优先级队列
 
-## 推荐 Skills
+## Skill 决策矩阵
 
 | Skill | 适用场景 |
 |-------|---------|
-| `godot-gdscript-guide` | 编写或审查 GDScript 代码时必读（命名、类型、信号、反模式） |
-| `godot-interactive` | 需要操作运行中的 Godot 编辑器（场景、节点、调试、运行） |
-| `godot-gut-test` | 编写单元测试或集成测试（GUT 框架） |
-| `godot-scene-design` | 设计场景层级、选择节点类型、理解 .tscn 格式 |
+| `godot-interactive` | 场景/节点/运行验证/截图/调试输出；优先 MCP，先检查当前 MCP 工具面 |
+| `godot-scene-design` | 设计场景层级、节点类型、布局结构；只产出设计意图，实际 .tscn 创建或修改交给 MCP |
+| `godot-gdscript-guide` | 编写或审查 GDScript 代码（命名、类型、信号、反模式）；不负责场景结构编辑 |
+| `godot-gut-test` | 仅当用户明确要求写测试、跑测试、GUT、单元测试或集成测试时使用；若用户要求“不要写 test/不用写 test”，不得新增测试任务 |
 | `godot-shader` | 编写或修改 Shader（2D/3D 效果、后处理） |
+| `cuicuisha-plan-docs` | 编写 `docs/superpowers/plans/` 实施计划；中文 plan、Superpowers 结构、MCP 优先验证与无测试约束 |
 
 ## 测试
 
@@ -117,3 +119,5 @@ third_party/     # git 子模块（gd_cubism、live-scene）
 - Godot MCP 插件（v2.17.0）已启用，WebSocket 端口 6550
 - Claude Code 通过 `.mcp.json` 配置连接
 - 使用前需 Godot 编辑器打开项目且插件已启用
+- 每次使用前以当前会话实际暴露的 `mcp__godot__*` 工具为准；不要把旧版或其他客户端的工具名当作硬前置
+- 当前常见可用 MCP 能力包括：`launch_editor`、`run_project`、`create_scene`、`save_scene`、`add_node`；若需要的能力不存在，记录缺口并选择文件编辑、手动编辑器检查或 headless fallback
