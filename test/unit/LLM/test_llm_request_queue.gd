@@ -1,5 +1,11 @@
 extends GutTest
 
+const COVERED_SCRIPTS: Array[String] = [
+	"res://script/LLM/llm_connect.gd",
+	"res://script/LLM/llm_request.gd",
+]
+
+
 func _make_provider() -> ProviderManager.ProviderConfig:
 	var provider := ProviderManager.ProviderConfig.new()
 	provider.name = "local"

@@ -5,3 +5,6 @@ personality = "friendly"
 [mcp_servers.godot]
 command = "npx"
 args = ["-y", "@coding-solo/godot-mcp"]
+
+[mcp_servers.godot.tools.get_debug_output]
+approval_mode = "approve"

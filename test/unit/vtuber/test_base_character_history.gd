@@ -1,5 +1,11 @@
 extends GutTest
 
+const COVERED_SCRIPTS: Array[String] = [
+	"res://script/LLM/llm_message.gd",
+	"res://script/vtuber/BaseCharacterLLM.gd",
+]
+
+
 class TestCharacter:
 	extends BaseAICharacter
 

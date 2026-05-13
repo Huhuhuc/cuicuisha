@@ -1,0 +1,10 @@
+-std=c++17
+-DGDEXTENSION
+-DCUBISM_MOTION_CUSTOMDATA=1
+-DCOUNTERMEASURES_90017_90030=1
+-Ithird_party/gd_cubism/src
+-Ithird_party/gd_cubism/godot-cpp/include
+-Ithird_party/gd_cubism/godot-cpp/gen/include
+-Ithird_party/gd_cubism/godot-cpp/gdextension
+-Ithird_party/gd_cubism/thirdparty/CubismSdkForNative-5-r.5/Core/include
+-Ithird_party/gd_cubism/thirdparty/CubismSdkForNative-5-r.5/Framework/src

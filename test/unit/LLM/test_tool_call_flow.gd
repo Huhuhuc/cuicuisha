@@ -1,5 +1,12 @@
 extends GutTest
 
+const COVERED_SCRIPTS: Array[String] = [
+	"res://script/LLM/llm_request.gd",
+	"res://script/LLM/llm_tool_call.gd",
+	"res://script/vtuber/tools/SetExpressionTool.gd",
+]
+
+
 class FakeExpressionModel:
 	extends RefCounted
 	var started_expression: String = ""

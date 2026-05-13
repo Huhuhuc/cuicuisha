@@ -1,5 +1,9 @@
 extends GutTest
 
+const COVERED_SCRIPTS: Array[String] = [
+	"res://script/vtuber/VtuberCharacter.gd",
+]
+
 const VtuberScript := preload("res://script/vtuber/VtuberCharacter.gd")
 
 

@@ -1,5 +1,11 @@
 extends GutTest
 
+const COVERED_SCRIPTS: Array[String] = [
+	"res://script/livestream/LiveStream.gd",
+	"res://script/vtuber/Live2DController.gd",
+]
+
+
 class FakeVtuber:
 	extends Node
 
