@@ -34,3 +34,17 @@ builds/
 export/
 dist/
 
+# third_party/gd_cubism 展开为普通源码后的本地构建产物
+third_party/gd_cubism/.sconsign.dblite
+third_party/gd_cubism/**/*.os
+third_party/gd_cubism/**/*.obj
+third_party/gd_cubism/src/gen/
+third_party/gd_cubism/demo/addons/gd_cubism/bin/*.framework/
+third_party/gd_cubism/thirdparty/CubismNativeFramework/
+third_party/gd_cubism/godot-cpp/bin/
+third_party/gd_cubism/godot-cpp/gen/
+third_party/gd_cubism/godot-cpp/**/*.o
+third_party/gd_cubism/godot-cpp/**/*.os
+third_party/gd_cubism/godot-cpp/**/*.pyc
+third_party/gd_cubism/godot-cpp/**/__pycache__/
+
