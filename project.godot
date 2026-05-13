@@ -19,7 +19,6 @@ config/icon="res://icon.svg"
 [autoload]
 
 LLM="*res://script/LLM/llm_connect.gd"
-MCPGameBridge="res://addons/godot_mcp/game_bridge/mcp_game_bridge.gd"
 
 [display]
 
@@ -37,13 +36,6 @@ gd_cubism=true
 [godot]
 
 stride_preload=true
-
-[godot_mcp]
-
-bind_mode=0
-custom_bind_ip=""
-port_override_enabled=false
-port_override=6550
 
 [physics]
 
