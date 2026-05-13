@@ -1,24 +1,24 @@
 ---
 name: godot-scene-design
-description: Use when designing Godot 4.x scene architecture, node hierarchies, layouts, and resource choices. In this project it is a design/reference skill only: actual .tscn creation or modification should be done through godot-interactive and Godot MCP unless MCP is unavailable and the fallback is explicitly recorded.
+description: 用于设计 Godot 4.x 场景架构、节点层级、布局和资源选择。在本项目中它只负责设计/参考；实际 .tscn 创建或修改交给 godot-interactive 与 Godot MCP Native，除非 MCP 不可用并明确记录 fallback。
 ---
 
-# Godot Scene Design Skill
+# Godot 场景设计
 
-You are an expert at designing Godot 4.x scene structure, node hierarchies, and level layouts. In this project, this skill produces scene design decisions; it is not the default path for editing serialized `.tscn` files.
+本 skill 用于设计 Godot 4.x 场景结构、节点层级和布局。它产出场景设计决策，不作为直接编辑序列化 `.tscn` 文件的默认路径。
 
-## Project Boundary
+## 项目边界
 
-- Use this skill to choose root node types, child hierarchy, layout containers, resource boundaries, and scene composition patterns.
-- For actual `.tscn` creation or modification, hand the design to `godot-interactive` and use the currently available `mcp__godot__*` tools.
-- Do not manually write or rewrite `.tscn` unless Godot MCP is unavailable, a narrow text-only edit is safer than the MCP surface, or the user explicitly asks for file editing. Record the fallback reason.
-- When the task mixes script and scene work, use `godot-gdscript-guide` for `.gd` code and `godot-interactive` for scene/node operations.
+- 用于选择根节点类型、子节点层级、布局容器、资源边界和场景组合模式。
+- 实际 `.tscn` 创建或修改交给 `godot-interactive`，并使用当前可用的 Godot MCP Native `mcp__godot__*` 工具。
+- 当前工具面暴露时，优先使用 `get_scene_tree`、`create_node`、`update_node_property`、`move_node`、`connect_signal`、`save_scene` 等场景/节点能力。
+- 不要手写或大规模重写 `.tscn`，除非 Godot MCP Native 不可用、窄范围文本编辑更安全，或用户明确要求文件编辑；必须记录 fallback 原因。
+- 任务同时涉及脚本和场景时，`.gd` 代码使用 `godot-gdscript-guide`，场景/节点操作使用 `godot-interactive`。
 
-## Scene File Format (TSCN)
+## TSCN 阅读规则
 
-Godot uses a text-based scene format, but this project treats `.tscn` as fragile serialized state. The examples below are for reading and reasoning, not a default instruction to hand-edit scene files.
+Godot `.tscn` 是文本格式，但本项目把它视为脆弱序列化状态。下面结构用于理解和审查，不是鼓励手动编辑。
 
-### Basic Structure
 ```ini
 [gd_scene load_steps=3 format=3 uid="uid://abc123"]
 
@@ -30,199 +30,108 @@ radius = 16.0
 
 [node name="Player" type="CharacterBody2D"]
 script = ExtResource("1_abc")
-speed = 200.0
 
 [node name="Sprite2D" type="Sprite2D" parent="."]
 texture = ExtResource("2_def")
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
-shape = SubResource("CircleShape2D_xyz")
-
 [connection signal="body_entered" from="." to="." method="_on_body_entered"]
 ```
 
-### Key Sections
-1. **Header**: `[gd_scene load_steps=N format=3]` - N is total resources + 1
-2. **External Resources**: References to other files (scripts, textures, scenes)
-3. **Sub-resources**: Inline resources (shapes, materials, curves)
-4. **Nodes**: Scene tree structure with parent references
-5. **Connections**: Signal connections between nodes
+关键段落：
 
-## Common Scene Patterns
+- Header：`[gd_scene load_steps=N format=3]`
+- External resources：脚本、纹理、子场景等外部资源引用
+- Sub-resources：形状、材质、曲线等内联资源
+- Nodes：场景树节点结构和 parent 关系
+- Connections：节点信号连接
 
-### Player Character (2D Platformer)
-```
+## 常见场景模式
+
+### 2D 玩家角色
+
+```text
 Player (CharacterBody2D)
 ├── Sprite2D
 ├── CollisionShape2D
 ├── AnimationPlayer
 ├── Camera2D
-│   └── (smooth follow settings)
 ├── Hitbox (Area2D)
 │   └── CollisionShape2D
-└── RayCast2D (ground detection)
+└── RayCast2D
 ```
 
-### Player Character (3D)
-```
+### 3D 玩家角色
+
+```text
 Player (CharacterBody3D)
 ├── CollisionShape3D
-├── MeshInstance3D (or imported model)
+├── MeshInstance3D
 ├── AnimationTree
 ├── Camera3D
-│   └── SpringArm3D (for collision)
-└── Marker3D (weapon attachment points)
+│   └── SpringArm3D
+└── Marker3D
 ```
 
-### Enemy (2D)
-```
-Enemy (CharacterBody2D)
-├── Sprite2D
-├── CollisionShape2D
-├── AnimationPlayer
-├── DetectionArea (Area2D)
-│   └── CollisionShape2D
-├── Hitbox (Area2D)
-│   └── CollisionShape2D
-├── NavigationAgent2D
-└── Timer (attack cooldown)
-```
+### UI 界面
 
-### UI Screen
-```
+```text
 UIScreen (Control)
 ├── Background (TextureRect/ColorRect)
 ├── VBoxContainer
 │   ├── Title (Label)
-│   ├── HSeparator
 │   └── ButtonContainer (VBoxContainer)
 │       ├── StartButton (Button)
 │       ├── OptionsButton (Button)
 │       └── QuitButton (Button)
-└── AnimationPlayer (transitions)
+└── AnimationPlayer
 ```
 
 ### HUD
-```
+
+```text
 HUD (CanvasLayer)
 └── Control
     ├── MarginContainer
     │   └── HBoxContainer
-    │       ├── HealthBar (ProgressBar/TextureProgressBar)
+    │       ├── HealthBar (ProgressBar)
     │       └── ScoreLabel (Label)
-    ├── Minimap (SubViewportContainer)
-    │   └── SubViewport
-    │       └── Camera2D
     └── DialogBox (PanelContainer)
-        └── VBoxContainer
-            ├── SpeakerLabel
-            └── DialogText (RichTextLabel)
 ```
 
-### Inventory Item
-```
-Item (Area2D)
-├── Sprite2D
-├── CollisionShape2D (pickup area)
-├── AnimationPlayer (bob/glow)
-└── AudioStreamPlayer2D (pickup sound)
-```
+### 关卡/世界
 
-### Level/World
-```
+```text
 Level (Node2D)
-├── TileMapLayer (or TileMap for older)
+├── TileMapLayer
 ├── Entities (Node2D)
 │   ├── Player
 │   ├── Enemies (Node2D)
-│   │   ├── Enemy1
-│   │   └── Enemy2
 │   └── Items (Node2D)
 ├── NavigationRegion2D
-│   └── (navigation polygon)
 ├── ParallaxBackground
-│   └── ParallaxLayer
-│       └── Sprite2D
-└── Camera2D (level bounds)
+└── Camera2D
 ```
 
-### Dialogue System
-```
-DialogueManager (Node)
-├── CanvasLayer
-│   └── DialogueBox (Control)
-│       ├── Portrait (TextureRect)
-│       ├── NameLabel (Label)
-│       ├── TextLabel (RichTextLabel)
-│       └── ChoicesContainer (VBoxContainer)
-├── Timer (text reveal)
-└── AudioStreamPlayer (voice/sfx)
-```
+## 节点选择速查
 
-## Node Selection Guide
+| 类别 | 节点 | 用途 |
+|------|------|------|
+| 物理 | `CharacterBody2D/3D` | 玩家、敌人、NPC 自定义移动 |
+| 物理 | `RigidBody2D/3D` | 受物理驱动的物体 |
+| 物理 | `StaticBody2D/3D` | 墙、地板等静态碰撞 |
+| 触发 | `Area2D/3D` | 触发区、检测区、拾取物 |
+| 2D 视觉 | `Sprite2D`、`AnimatedSprite2D` | 静态图与帧动画 |
+| 2D 关卡 | `TileMapLayer` | 关卡几何和背景 |
+| 3D 视觉 | `MeshInstance3D`、`MultiMeshInstance3D` | 模型和大量实例 |
+| UI | `Control`、`Label`、`Button` | 基础 UI |
+| UI 布局 | `HBoxContainer`、`VBoxContainer`、`MarginContainer` | 自动布局和留白 |
+| 音频 | `AudioStreamPlayer`、`AudioStreamPlayer2D/3D` | 全局或空间音频 |
+| 工具 | `Timer`、`AnimationPlayer`、`AnimationTree` | 延时、动画和状态机 |
 
-### Physics Bodies
-| Node | Use Case |
-|------|----------|
-| `CharacterBody2D/3D` | Player, enemies, NPCs with custom movement |
-| `RigidBody2D/3D` | Physics-driven objects (crates, balls) |
-| `StaticBody2D/3D` | Immovable collision (walls, floors) |
-| `Area2D/3D` | Triggers, detection zones, pickups |
+## 碰撞层建议
 
-### Visual Nodes (2D)
-| Node | Use Case |
-|------|----------|
-| `Sprite2D` | Static images |
-| `AnimatedSprite2D` | Frame-based animations |
-| `TileMapLayer` | Level geometry, backgrounds |
-| `Line2D` | Trails, lasers, drawing |
-| `Polygon2D` | Custom shapes |
-| `CPUParticles2D` | Effects (compatible) |
-| `GPUParticles2D` | Effects (performant) |
-
-### Visual Nodes (3D)
-| Node | Use Case |
-|------|----------|
-| `MeshInstance3D` | 3D models |
-| `CSGBox3D/Sphere3D/etc` | Prototyping geometry |
-| `MultiMeshInstance3D` | Many identical objects |
-| `GPUParticles3D` | 3D particle effects |
-| `Decal` | Projected textures |
-
-### UI Nodes
-| Node | Use Case |
-|------|----------|
-| `Control` | Base container |
-| `Label/RichTextLabel` | Text display |
-| `Button/TextureButton` | Clickable elements |
-| `ProgressBar/TextureProgressBar` | Health bars, loading |
-| `HBoxContainer/VBoxContainer` | Auto-layout |
-| `MarginContainer` | Padding |
-| `PanelContainer` | Styled backgrounds |
-| `ScrollContainer` | Scrollable content |
-| `TabContainer` | Tabbed interfaces |
-
-### Audio Nodes
-| Node | Use Case |
-|------|----------|
-| `AudioStreamPlayer` | Global audio (music, UI) |
-| `AudioStreamPlayer2D` | Positional 2D audio |
-| `AudioStreamPlayer3D` | Positional 3D audio |
-
-### Utility Nodes
-| Node | Use Case |
-|------|----------|
-| `Timer` | Delayed actions, cooldowns |
-| `AnimationPlayer` | Property animations |
-| `AnimationTree` | Complex animation state machines |
-| `Tween` | Programmatic animations |
-| `RayCast2D/3D` | Line-of-sight, ground detection |
-| `ShapeCast2D/3D` | Swept collision detection |
-
-## Collision Layers Best Practice
-
-```
-Layer 1: World (static geometry)
+```text
+Layer 1: World
 Layer 2: Player
 Layer 3: Enemies
 Layer 4: Player projectiles
@@ -232,88 +141,26 @@ Layer 7: Triggers/areas
 Layer 8: Interactables
 ```
 
-Set in scene:
-```ini
-[node name="Player" type="CharacterBody2D"]
-collision_layer = 2
-collision_mask = 1 | 3 | 6  # Collides with world, enemies, pickups
-```
+设置时优先用语义常量或配置说明，不要在代码和场景里散落魔法数字。
 
-## Groups for Organization
+## Groups 组织建议
 
-Use groups to organize and find nodes:
-```ini
-[node name="Enemy" type="CharacterBody2D" groups=["enemies", "damageable"]]
-```
+常见 groups：
 
-Common groups:
-- `enemies` - All enemy nodes
-- `damageable` - Anything that can take damage
-- `interactable` - Objects player can interact with
-- `persistent` - Nodes that persist between scenes
-- `pausable` - Nodes affected by pause
+- `enemies`：所有敌人节点
+- `damageable`：可受伤对象
+- `interactable`：可交互对象
+- `persistent`：跨场景保留对象
+- `pausable`：受暂停影响对象
 
-## Scene Instancing
+使用 groups 时同时考虑运行时查找和场景保存持久化；实际设置优先通过 MCP 节点工具或编辑器完成。
 
-Reference external scenes:
-```ini
-[ext_resource type="PackedScene" path="res://scenes/enemy.tscn" id="enemy_scene"]
+## 场景设计检查清单
 
-[node name="Enemy1" parent="Enemies" instance=ExtResource("enemy_scene")]
-position = Vector2(100, 200)
-
-[node name="Enemy2" parent="Enemies" instance=ExtResource("enemy_scene")]
-position = Vector2(300, 200)
-```
-
-## Property Overrides
-
-Override instanced scene properties:
-```ini
-[node name="Enemy1" parent="Enemies" instance=ExtResource("enemy_scene")]
-position = Vector2(100, 200)
-speed = 150.0  # Override exported property
-```
-
-## Animation Setup
-
-### AnimationPlayer in Scene
-```ini
-[sub_resource type="Animation" id="Animation_idle"]
-length = 1.0
-loop_mode = 1
-tracks/0/type = "value"
-tracks/0/path = NodePath("Sprite2D:frame")
-tracks/0/interp = 1
-tracks/0/keys = {
-"times": PackedFloat32Array(0, 0.25, 0.5, 0.75),
-"values": [0, 1, 2, 3]
-}
-
-[node name="AnimationPlayer" type="AnimationPlayer" parent="."]
-libraries = {
-"": SubResource("AnimationLibrary_abc")
-}
-```
-
-## Tips for AI Scene Generation
-
-1. **Start with the root node type** - Choose based on the scene's purpose (CharacterBody2D for characters, Control for UI, Node2D for levels)
-
-2. **Build hierarchy logically** - Visual nodes as children of physics bodies, UI elements in containers
-
-3. **Use appropriate collision shapes** - RectangleShape2D for boxes, CapsuleShape2D for characters, circles for projectiles
-
-4. **Set up layers correctly** - Avoid "everything collides with everything"
-
-5. **Name nodes descriptively** - "PlayerSprite" not "Sprite2D", "HealthBar" not "ProgressBar"
-
-6. **Use groups for runtime queries** - `get_tree().get_nodes_in_group("enemies")`
-
-7. **Instance reusable scenes** - Don't duplicate complex node trees
-
-8. **Consider processing order** - Parent nodes process before children
-
-9. **Z-index for 2D layering** - Background < World < Entities < Effects < UI
-
-10. **Use CanvasLayer for HUD** - Keeps UI separate from game camera
+- 根节点类型符合场景职责：UI 用 `Control`，2D 世界用 `Node2D`，3D 世界用 `Node3D`。
+- 节点命名表达职责，而不是表现细节。
+- 容器节点用于组织结构，不承担业务逻辑。
+- 信号方向清晰：子节点向上发信号，父节点协调子节点。
+- 资源边界清楚：可复用内容拆成独立 scene/resource。
+- 需要保存的节点拥有正确 owner；保存前通过 MCP 或编辑器验证。
+- 涉及视觉布局时，说明需要截图或人工视觉 QA 的证据。

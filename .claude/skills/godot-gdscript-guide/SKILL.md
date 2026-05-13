@@ -1,77 +1,75 @@
 ---
 name: godot-gdscript-guide
-description: Use when writing or reviewing GDScript code in Godot 4.x projects — covers naming conventions, type hints, signals, script structure order, and common anti-patterns. Do not use as the primary skill for scene/node hierarchy editing; use godot-interactive or godot-scene-design for that.
+description: 用于在 Godot 4.x 项目中编写或审查 GDScript 代码，覆盖命名、类型标注、信号、脚本结构顺序和常见反模式。不要把它作为场景/节点层级编辑的主 skill；场景操作使用 godot-interactive 或 godot-scene-design。
 ---
 
 # Godot GDScript 编写规范
 
-Godot 4.x GDScript 编码标准与架构模式参考。仅覆盖 GDScript（不含 C#、GDExtension 或 Godot 3.x）。
+Godot 4.x GDScript 编码标准与架构模式参考。仅覆盖 GDScript，不覆盖 C#、GDExtension 或 Godot 3.x。
 
 ## 适用场景
 
-- 编写或审查 GDScript 代码
-- 实现状态机、对象池、存档系统等模式
-- Godot 模式或 GDScript 惯用法相关问题
+- 编写或审查 GDScript 代码。
+- 实现状态机、对象池、存档系统、输入处理等常见模式。
+- 处理 Godot 模式或 GDScript 惯用法问题。
 
-**不适用于：** Godot 中的 C#、Godot 3.x、GDExtension/C++、编辑器插件、场景/节点层级编辑。场景结构变更使用 `godot-interactive`，场景方案设计使用 `godot-scene-design`。
+不适用于 C#、Godot 3.x、GDExtension/C++、编辑器插件、场景/节点层级编辑。场景结构变更使用 `godot-interactive`，场景方案设计使用 `godot-scene-design`。
 
-## Naming Conventions
+## 命名约定
 
-| Type | Convention | Example |
-|------|-----------|---------|
-| Classes | PascalCase | `class_name PlayerController` |
-| Signals | past_tense_snake_case | `signal health_changed(hp: int)` |
-| Constants | SCREAMING_SNAKE_CASE | `const MAX_SPEED: float = 200.0` |
-| Variables/Functions | snake_case | `var current_health: int` |
-| Private members | _leading_underscore | `var _internal: float` |
+| 类型 | 约定 | 示例 |
+|------|------|------|
+| 类 | PascalCase | `class_name PlayerController` |
+| 信号 | 过去式 snake_case | `signal health_changed(hp: int)` |
+| 常量 | SCREAMING_SNAKE_CASE | `const MAX_SPEED: float = 200.0` |
+| 变量/函数 | snake_case | `var current_health: int` |
+| 私有成员 | 前导下划线 | `var _internal: float` |
 
-## Core Rules
+## 核心规则
 
-| Category | Prefer | Avoid |
-|----------|--------|-------|
-| Node refs | `@onready var x: Type = $Path` | `get_node()` in `_ready()` |
-| Unique nodes | `%UniqueName` | Deep paths `$A/B/C/D` |
-| Resources | `preload()` for small/critical | `load()` everywhere |
-| Signals | Typed: `signal x(val: int)`, `.emit()` | String: `emit_signal("x")` |
-| Types | Explicit type hints everywhere | Untyped variables |
-| Coroutines | `await` | `yield` (deprecated) |
-| Communication | Signal up, call down | Child calling parent methods |
-| Properties | Setters/getters | Direct mutation |
-| Null checks | `is_instance_valid(node)` | `node != null` for freed nodes |
+| 类别 | 优先 | 避免 |
+|------|------|------|
+| 节点引用 | `@onready var x: Type = $Path` | 在 `_ready()` 中大量 `get_node()` |
+| 唯一节点 | `%UniqueName` | 过深路径 `$A/B/C/D` |
+| 资源 | 小型/关键资源用 `preload()` | 到处 `load()` |
+| 信号 | 类型化信号 + `.emit()` | 字符串 `emit_signal("x")` |
+| 类型 | 尽量显式类型标注 | 无类型变量 |
+| 协程 | `await` | 已废弃的 `yield` |
+| 通信 | signal up, call down | 子节点直接调用父节点细节方法 |
+| 属性 | 使用 setter/getter 管控副作用 | 到处直接改内部状态 |
+| 空值检查 | `is_instance_valid(node)` | 对已释放节点只做 `node != null` |
 
-## Doc Comments
+## 文档注释
 
-- `##` for documented members (shown in editor tooltips)
-- `#` for internal notes (not shown in editor)
-- Doc comment must immediately precede the member or its annotations
-- `[param name]` for parameter references in doc comments
+- `##` 用于公开成员文档，会显示在编辑器提示中。
+- `#` 用于内部说明。
+- 文档注释必须紧贴成员或注解前一行。
+- 参数引用使用 `[param name]`。
 
-## Script Structure Order
+## 脚本结构顺序
 
+```text
+class_name → extends → 文档块(##) → signals → enums
+→ exports → constants → public variables → private variables
+→ @onready → lifecycle methods → public methods → private methods
 ```
-class_name → extends → Doc block (##) → Signals → Enums
-→ Exports → Constants → Public Variables → Private Variables
-→ @onready → Lifecycle Methods → Public Methods → Private Methods
-```
 
-## Common Anti-Patterns
+## 常见反模式
 
-| Anti-Pattern | Fix |
-|--------------|-----|
-| Polling in `_process` for state | Use signals |
-| `get_parent().get_parent()` | Signal up or use groups |
-| `load()` in `_process` | `preload()` or cache |
-| String signals `emit_signal("x")` | Typed: `signal_name.emit()` |
-| Untyped `@onready var x = $Node` | Always add type hint |
-| Magic numbers | Use `const` or `@export` |
-| Circular dependencies | DI or signals |
-| Logic in autoloads | Keep autoloads thin, services only |
+| 反模式 | 修正 |
+|--------|------|
+| 在 `_process` 轮询状态 | 使用信号或事件 |
+| `get_parent().get_parent()` | signal up 或使用 groups |
+| 在 `_process` 中 `load()` | `preload()` 或缓存 |
+| 字符串信号 `emit_signal("x")` | 类型化 `signal_name.emit()` |
+| `@onready var x = $Node` 无类型 | 加显式类型 |
+| 魔法数字 | 使用 `const` 或 `@export` |
+| 循环依赖 | 依赖注入、信号或接口边界 |
+| autoload 放太多业务逻辑 | autoload 保持薄服务层 |
 
-## Detailed References
+## 按需参考
 
-Load on demand for implementation details:
-
-- **Patterns:** `references/patterns/state-machine.md`, `object-pooling.md`, `save-load-system.md`, `input-handling.md`
-- **Architecture:** `references/architecture/project-structure.md`, `scene-composition.md`, `node-communication.md`
-- **GDScript:** `references/gdscript/type-system.md`, `coroutines-await.md`
-- **Templates:** `assets/templates/base-script.gd.md`, `state-machine.gd.md`, `autoload-manager.gd.md`
+- 模式：`references/patterns/state-machine.md`、`object-pooling.md`、`save-load-system.md`、`input-handling.md`
+- 架构：`references/architecture/project-structure.md`、`scene-composition.md`、`node-communication.md`
+- GDScript：`references/gdscript/type-system.md`、`coroutines-await.md`
+- 模板：`assets/templates/base-script.gd.md`、`state-machine.gd.md`、`autoload-manager.gd.md`

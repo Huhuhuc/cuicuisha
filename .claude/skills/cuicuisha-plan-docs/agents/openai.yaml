@@ -1,3 +1,3 @@
-display_name: "Cuicuisha Plan Docs"
-short_description: "Superpowers-style plans for cuicuisha"
-default_prompt: "Use $cuicuisha-plan-docs to write or revise a cuicuisha implementation plan with Chinese plan defaults, no-test constraints, and MCP-first Godot validation."
+display_name: "Cuicuisha 计划文档"
+short_description: "cuicuisha 的 Superpowers 风格实施计划"
+default_prompt: "使用 $cuicuisha-plan-docs 编写或修订 cuicuisha 实施计划，遵循中文计划默认值、无测试约束和 Godot MCP Native 优先验证。"

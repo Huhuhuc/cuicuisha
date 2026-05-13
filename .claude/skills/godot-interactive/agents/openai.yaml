@@ -1,4 +1,4 @@
 interface:
-  display_name: "Godot Interactive"
-  short_description: "MCP-first Godot scene and runtime loop"
-  default_prompt: "Use $godot-interactive to inspect the current godot-mcp tool surface, make scene/node changes through available MCP tools, run the project, and record fallback reasons when MCP is unavailable."
+  display_name: "Godot 交互"
+  short_description: "Godot MCP Native 场景与运行时流程"
+  default_prompt: "使用 $godot-interactive 检查当前 Godot MCP Native 工具面，通过可用 MCP 工具修改场景/节点，运行项目，收集日志，并在 MCP 不可用时记录 fallback 原因。"
