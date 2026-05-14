@@ -1,0 +1,10 @@
+CompileFlags:
+  Remove:
+    - "-W*"
+  Compiler: /usr/bin/clang++
+
+Diagnostics:
+  Suppress:
+    - pp_file_not_found
+    - pp_file_not_found_angled_include_not_fatal
+  UnusedIncludes: None

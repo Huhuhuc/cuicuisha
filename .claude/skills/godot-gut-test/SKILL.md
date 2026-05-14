@@ -1,9 +1,15 @@
 ---
 name: godot-gut-test
-description: Use when writing unit or integration tests for Godot 4.x projects using the GUT framework; also applies to 写测试, 添加测试, 单元测试, GUT测试, write test, unit test, and integration test requests.
+description: 仅当用户明确要求编写、添加、运行或审查 Godot 4.x GUT 测试时使用；也适用于“写测试”“添加测试”“单元测试”“GUT测试”“write test”“unit test”“integration test”。用户说“不要写test”“不用写test”或“no tests”时不得新增测试。
 ---
 
 # GUT 测试编写指南
+
+## 触发边界
+
+- 只有用户明确要求写测试、添加测试、运行测试、GUT 测试、单元测试或集成测试时才使用本 skill。
+- 如果用户说“不要写test”“不用写test”“no tests”，不得新增 GUT 文件、测试任务或测试验收项。
+- 纯场景运行、MCP 调试输出、脚本解析检查不等同于 GUT 测试；这些优先按 `godot-interactive` 的验证协议处理。
 
 ## 项目约定
 
@@ -174,7 +180,7 @@ func test_advance_level() -> void:
     assert_eq(_manager.get_current_level(), 7, "6次推进后应到第7关")
 ```
 
-### 模式 3: Inner Test Classes 分组
+### 模式 3：内部测试类分组
 
 ```gdscript
 extends GutTest
@@ -235,7 +241,7 @@ func test_node_based_component() -> void:
 
 ---
 
-## Mock / 辅助数据构造
+## Mock 与辅助数据构造
 
 使用 `class_name` 注册的数据类或 Resource 构造测试数据：
 
@@ -280,5 +286,5 @@ func _make_unit(id: String, role: String, team: int, hp: int, pos: Vector2i) -> 
 ## 补充参考
 
 - GUT 官方文档: https://gut.readthedocs.io/en/latest/
-- GutTest API: https://gut.readthedocs.io/en/latest/class_ref/class_guttest.html
+- GutTest API： https://gut.readthedocs.io/en/latest/class_ref/class_guttest.html
 - 命令行参数: https://gut.readthedocs.io/en/latest/Command-Line.html

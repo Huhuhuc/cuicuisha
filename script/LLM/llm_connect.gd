@@ -37,6 +37,16 @@ signal request_error(req: LLMRequest, msg: String)
 var config_loaded: bool = false
 
 
+## 粗略估算 OpenAI 格式消息数组的 token 数，用于请求前硬限制校验。
+## 删除条件：当项目接入真实 tokenizer 或统一 token 预算服务时。
+static func estimate_messages_tokens(messages: Array) -> int:
+	var estimated_tokens: int = 0
+	for msg: Dictionary in messages:
+		var content_len: int = str(msg.get("content", "")).length()
+		estimated_tokens += int(content_len * 1.5) + 4
+	return estimated_tokens
+
+
 ## 节点就绪回调：从配置文件加载 Provider 注册信息与全局设置。
 ## 加载成功后标记 [member config_loaded] 为 true。
 ## 删除条件：当 LLMConnect 不再作为 autoload 节点或配置加载方式变更时。
@@ -102,10 +112,7 @@ func start_chat(
 		return null
 
 	# 硬限制校验：粗略估算 token 总量（每条消息按字数 × 系数）
-	var estimated_tokens: int = 0
-	for msg: Dictionary in messages:
-		var content_len: int = str(msg.get("content", "")).length()
-		estimated_tokens += int(content_len * 1.5) + 4
+	var estimated_tokens: int = estimate_messages_tokens(messages)
 	if estimated_tokens > mconfig.max_context:
 		on_error.call("上下文超出模型硬限制 (%d > %d)，请压缩历史" % [estimated_tokens, mconfig.max_context])
 		return null
@@ -115,6 +122,7 @@ func start_chat(
 
 	if _active_requests.size() < max_concurrent:
 		_active_requests.append(req)
+		req.start()
 	else:
 		_enqueue(req)
 	return req
@@ -181,6 +189,7 @@ func _dequeue_next() -> void:
 		return
 	var req: LLMRequest = _pending_queue.pop_front()
 	_active_requests.append(req)
+	req.start()
 
 
 ## 请求完成后从活跃列表移除并尝试出队。
@@ -189,4 +198,3 @@ func _dequeue_next() -> void:
 func _on_request_finished(req: LLMRequest) -> void:
 	_active_requests.erase(req)
 	_dequeue_next()
-

@@ -1,0 +1,6 @@
+*
+!.gitignore
+!CubismSdkForNative-5-r.3/
+!CubismSdkForNative-5-r.3/**
+CubismSdkForNative-5-r.3/**/*.os
+CubismSdkForNative-5-r.3/**/*.obj

@@ -1,4 +1,4 @@
 interface:
-  display_name: "Godot Interactive"
-  short_description: "Persistent Godot editor and runtime loop"
-  default_prompt: "Use $godot-interactive to inspect, edit, run, debug, and automate a Godot 4 project through godot-mcp and a persistent AI Bridge session."
+  display_name: "Godot 交互"
+  short_description: "Godot MCP Native 场景与运行时流程"
+  default_prompt: "使用 $godot-interactive 检查当前 Godot MCP Native 工具面，通过可用 MCP 工具修改场景/节点，运行项目，收集日志，并在 MCP 不可用时记录 fallback 原因。"

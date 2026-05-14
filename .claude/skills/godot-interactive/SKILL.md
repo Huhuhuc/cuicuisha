@@ -1,289 +1,84 @@
 ---
 name: godot-interactive
-description: Use when working with a running Godot editor via MCP — scene inspection, live node edits, refresh/run/test loops, runtime diagnostics, MCP tool selection, or hybrid file-plus-editor validation. 当需要实时编辑 Godot 场景、查询编辑器状态、操作节点/动画、注入测试输入、或决定使用 MCP 工具还是文件编辑时使用。
+description: 用于在 cuicuisha Godot 项目中通过 Godot MCP Native 处理场景/节点编辑、编辑器运行、调试日志、截图或 MCP 与 fallback 路径选择。每次执行前都要检查当前会话实际暴露的 MCP 工具面。
 ---
 
-# Godot Interactive
+# Godot 交互工作流
 
-Use a persistent `godot-mcp` session to work on Godot 4.x projects without rediscovering the editor state every turn. This skill is the Godot analogue of `playwright-interactive`: it keeps one live editor connection alive when possible, combines it with file-based scene/script/shader tools, and requires explicit validation evidence before signoff.
+本 skill 用于涉及场景、节点、编辑器状态、运行时检查、截图或调试输出的 Godot 工作。本项目默认使用 Godot MCP Native 处理 `.tscn` 与编辑器/运行时验证；headless Godot 只作为 fallback。
 
-Prefer the smallest evidence-producing loop. For live-editor tasks, stay on the live `godot_editor_*` and `godot_runtime_*` surface unless a file-only detail is truly required.
+## Native MCP 设置
 
-## Preconditions
+- 本仓库通过 `.mcp.json` 连接 `http://localhost:9080/mcp`；如果修改端口，必须同步插件 `http_port`、`.mcp.json` 和项目说明。
+- Native 服务运行在 Godot 编辑器插件内，能力覆盖 scene/node/script/editor/debug/project。
+- 使用前确认 Godot 编辑器已打开本项目，且 `res://addons/godot_mcp/plugin.cfg` 插件已启用。
 
-- `godot-mcp` must be configured for the current project.
-- For live editing, Godot 4.x must be running with the target project open and the AI Bridge plugin enabled.
-- The bridge target should come from the active `godot_mcp` MCP configuration. `127.0.0.1:6550` is a common default, but local setups may override it.
-- For automated gameplay input or screenshots, prefer the first-class `godot_runtime_*` tools when they are present. If they are absent, fall back to a project-provided runtime harness or manual verification.
-- If tool choice is unclear, call `godot_help` first.
-- If the bridge is unavailable, continue with file-based tools and manual Godot review instead of inventing live-editor results.
-- Treat a dropped bridge connection as a session problem. Reconnect before doing more live-editor work.
-- If the user explicitly targets the running editor or currently open scene, treat the connected editor project as the source of truth. Do not burn time reconciling it with the shell workspace unless the task also depends on workspace files or the user suggests the wrong editor is open.
+## 当前工具面校准
 
-## Workflow Decision Tree
+执行任何 Godot 编辑器或运行时步骤前，先检查当前会话实际暴露的 `mcp__godot__*` 工具。不要因为 README、本地插件代码或其他客户端提到某工具，就假设当前 Codex 会话可直接调用。
 
-- Use the live-editor workflow for node hierarchy changes, layout tuning, quick property edits, opening/running scenes, and immediate runtime inspection.
-- Use the file-based workflow for larger structural edits, generated scenes/scripts/shaders/resources, or any work done before Godot is open.
-- Use the runtime-automation workflow whenever dedicated `godot_runtime_*` tools exist. If they do not, only use it when the project already exposes a real runtime harness.
-- Use the hybrid workflow for most real tasks: edit files, refresh the editor, inspect the scene tree, run the scene, collect output/errors, and iterate.
+Native MCP 工具在不同客户端里可能显示为 snake_case 或 kebab-case；只有当前工具面真实暴露后才把两者视为等价。
 
-## Core Workflow
+当前 Codex wrapper 已观察到的工具：
 
-1. Build a QA inventory before changing anything.
-   - Combine the user's requirements, the behaviors you implement, and the claims you expect to make in the final response.
-   - For each claim, decide what evidence will prove it: scene tree state, validation output, runtime output/errors, manual in-engine verification, or a saved screenshot if the project supports it.
-   - Add at least 2 off-happy-path checks for fragile gameplay, scene state, or editor synchronization.
-2. Confirm the active project and current scene state.
-   - Prefer `godot_connection_status`, `godot_editor_get_project_info`, and `godot_editor_get_scene_tree`.
-   - If no live session exists yet, decide whether to start with file-based edits or connect immediately.
-3. Inspect before editing.
-   - For files: use `godot_read_scene`, `godot_list_scene_nodes`, `godot_read_script`, `godot_read_shader`, or `godot_read_resource`.
-   - For live scenes: use `godot_editor_get_scene_tree` and optionally `godot_editor_select_node`.
-   - For file-based scene checks, prefer `godot_list_scene_nodes` before `godot_read_scene`.
-   - Do not read the full `.tscn` with `godot_read_scene` during a live task unless the live tree cannot answer the question. Large scene dumps slow the feedback loop.
-   - Do not read the full `.tscn` during a file task unless you need serialized details like connections, external resources, or exact property payloads that `godot_list_scene_nodes` cannot provide.
-4. Make the smallest meaningful change.
-   - Prefer incremental edits over large speculative rewrites.
-   - Keep node names and paths stable when possible so follow-up changes remain cheap.
-   - When the goal is fast feedback rather than final UI quality, prefer a temporary probe node over exploratory edits to production nodes.
-5. Refresh or save based on how the change was made.
-   - External file edits while Godot is open: `godot_editor_refresh_filesystem`.
-   - Live scene edits you intend to keep: `godot_editor_save_scene`.
-6. Validate before running.
-   - Use `godot_validate_scene` on touched scenes.
-   - Use `godot_validate_script` on touched scripts.
-   - Use `godot_help` or docs tools if a class/property choice is still uncertain.
-7. Run and inspect.
-   - Use `godot_editor_run_scene`.
-   - Inspect `godot_editor_get_errors`, `godot_editor_get_output`, and, when needed, `godot_editor_get_log_file`.
-   - Use `godot_runtime_*` tools for gameplay input, runtime waits, and screenshot capture when they are available.
-   - Do not call `godot_runtime_status` before a scene is running unless you are checking whether a previous run is still active. Start the scene first.
-   - After a live node add, prefer `godot_editor_modify_node` or structured `properties` on `godot_editor_add_node` before reaching for `godot_editor_execute_gdscript`.
-   - Use `godot_editor_execute_gdscript` only for editor-side diagnostics or setup. It is not a general substitute for runtime gameplay input or frame capture.
-   - If a screenshot or runtime assertion fails, inspect the specific node path and its properties first. Only expand to broad log review if the node-level check does not explain the failure.
-8. Update the QA inventory if exploration reveals new states, controls, failure modes, or visible claims.
-9. Sign off only from explicit evidence, and note any remaining manual verification gaps.
+- 项目/编辑器：`get_godot_version`、`list_projects`、`get_project_info`、`launch_editor`
+- 运行/调试：`run_project`、`stop_project`、`get_debug_output`
+- 场景/资源辅助：`create_scene`、`save_scene`、`add_node`、`load_sprite`、`export_mesh_library`、`get_uid`、`update_project_uids`
 
-## Fast Probe Presets
+通过 Native HTTP `tools/list` 在 `http://localhost:9080/mcp` 验证到 43 个工具：
 
-Use this path when the user wants faster feedback, a runtime target, or proof of interaction rather than final polish.
+- Project/resource：`get_project_info`、`get_project_settings`、`list_project_resources`、`create_resource`、`get_project_structure`
+- Scene：`list_project_scenes`、`open_scene`、`get_current_scene`、`get_scene_structure`、`create_scene`、`save_scene`
+- Node：`create_node`、`delete_node`、`update_node_property`、`get_node_properties`、`list_nodes`、`get_scene_tree`、`duplicate_node`、`move_node`、`rename_node`、`add_resource`、`set_anchor_preset`、`connect_signal`、`disconnect_signal`、`get_node_groups`、`set_node_groups`、`find_nodes_in_group`
+- Script：`list_project_scripts`、`read_script`、`create_script`、`modify_script`、`analyze_script`、`get_current_script`
+- Editor/debug：`get_editor_state`、`run_project`、`stop_project`、`get_selected_nodes`、`set_editor_setting`、`get_editor_logs`、`execute_script`、`get_performance_metrics`、`debug_print`、`execute_editor_script`
 
-- Prefer a temporary `Label`, `Button`, or `LineEdit` probe under a known live parent instead of spending turns rediscovering common `Control` properties.
-- Use the copyable presets in [references/fast-probe-presets.md](references/fast-probe-presets.md) for deterministic geometry and obvious text.
-- Default to top-left anchored controls with fixed `position`, fixed `size`, and loud text or placeholder values so runtime click and screenshot evidence are unambiguous.
-- Save and validate immediately after adding the probe, then run the scene and gather evidence.
-- Remove the probe, save again, and revalidate before signoff unless the user explicitly wants to keep it.
-- Do not call docs tools or `godot_help` for common probe controls unless the preset fails, the project has unusual container behavior, or the user needs final-quality UI behavior rather than a temporary target.
+其他工具可能随 MCP 适配层或插件版本变化而出现；只有当前工具列表暴露时才使用。
 
-## Start Or Reuse Live Session
+## 优先级协议
 
-Keep the same bridge connection alive across iterations when possible.
+1. 场景创建、场景保存、节点编辑、项目运行/停止、编辑器日志、截图、调试输出，优先使用 Godot MCP Native。
+2. `.gd`、`.gdshader`、配置文件和小型文本资源，优先用常规文件编辑。
+3. 场景层级和布局设计先用 `godot-scene-design`，实际落地交给 MCP。
+4. headless Godot 仅用于 CI、无编辑器环境、MCP 不可用/缺少能力，或用户明确要求；结果中说明 fallback 原因。
+5. 没有实际运行并拿到证据时，不得声称 MCP 或运行时验证已通过。
 
-Typical attach sequence:
+## 常见工作流
 
-```text
-godot_connect {}
-godot_connection_status {}
-godot_editor_get_project_info {}
-godot_editor_get_scene_tree {}
-```
+### 场景或节点变更
 
-If you need to override the configured bridge target for troubleshooting or multiple editors:
+- 先读目标场景/文件，确认父节点路径、节点类型和脚本资源。
+- 确认 Godot 编辑器已打开且 Native 插件启用。
+- 优先使用当前暴露的 `create_scene`、`create_node`、`update_node_property`、`move_node`、`connect_signal`、`save_scene` 等能力。
+- 如果 MCP 不能表达需要的操作，选择最窄 fallback：文件编辑、手动编辑器检查或 headless 解析检查，并说明原因。
 
-```text
-godot_connect { "host": "127.0.0.1", "port": 6550 }
-```
+### 运行或调试验证
 
-If you need a specific scene:
+- 优先用 Native `run_project` 运行项目或指定场景。
+- 运行后优先用 `get_editor_logs`、`get_debug_output` 或当前暴露的调试输出工具收集证据。
+- 视觉效果重要时，优先使用当前暴露的截图/编辑器工具；没有截图能力时说明视觉 QA 仍需人工确认。
+- 如果 `run_project` 无法覆盖特定断言，使用项目内调试 hook 或记录 fallback。
 
-```text
-godot_editor_open_scene { "scenePath": "res://scenes/main.tscn" }
-godot_editor_get_scene_tree {}
-```
+### 脚本、Shader 和配置变更
 
-Rules:
+- `.gd` 代码遵循 `godot-gdscript-guide`。
+- `.gdshader` 代码遵循 `godot-shader`。
+- 外部文件编辑后，如行为依赖编辑器/运行时，继续用 MCP 运行或日志验证。
 
-- Reuse the existing connection instead of reconnecting on every turn.
-- If Godot was restarted, the project changed, or the bridge timed out, reconnect and reacquire the scene tree before making assumptions.
-- If a node path changed, rerun `godot_editor_get_scene_tree` instead of guessing the new path.
+## 决策表
 
-## File-Based Workflow
+| 操作 | 默认路径 | Fallback |
+|---|---|---|
+| `.tscn` 创建/保存/节点变更 | Godot MCP Native 场景/节点工具 | MCP 缺能力时才做窄范围文件编辑 |
+| 运行/调试输出 | Native `run_project` + 日志/调试工具 | headless 或手动编辑器运行 |
+| 视觉/布局证明 | 当前暴露的截图/编辑器工具 | 记录人工检查缺口 |
+| `.gd` 代码 | 文件编辑 + `godot-gdscript-guide` | MCP 运行验证 |
+| `.gdshader` 代码 | 文件编辑 + `godot-shader` | MCP 运行/视觉检查 |
+| GUT 测试 | 仅用户明确要求时用 `godot-gut-test` | 按测试 skill 执行 |
 
-Use file-based tools when the bridge is unavailable or when broad edits are easier outside the editor.
+## 收尾规则
 
-Common loop:
-
-1. Read the current artifact.
-2. Edit with the appropriate `godot_*` file tool.
-3. Validate the changed file.
-4. If Godot is open, call `godot_editor_refresh_filesystem`.
-5. Open or rerun the scene in the editor to verify behavior.
-
-Typical pairings:
-
-- Scene structure: `godot_read_scene`, `godot_add_node`, `godot_modify_node`, `godot_validate_scene`
-- Scripts: `godot_read_script`, `godot_write_script`, `godot_validate_script`
-- Shaders: `godot_read_shader`, `godot_write_shader`
-- Resources: `godot_read_resource`, `godot_write_resource`
-- UI generation: `godot_ui_*` tools followed by validation and a live run pass
-
-Use file reads only when you need file-only structure such as external resources, connections, or exact serialized properties. For most live scene checks, `godot_editor_get_scene_tree` is the faster baseline.
-
-## Refresh And Rerun Decision
-
-- External `.tscn`, `.gd`, `.gdshader`, `.tres`, or `project.godot` changes while the editor is open: run `godot_editor_refresh_filesystem`.
-- Live scene changes you want persisted: run `godot_editor_save_scene`.
-- Runtime behavior changes, script changes, or scene logic changes: rerun the scene.
-- Bridge disconnect, editor restart, or project reopen: reconnect and reacquire state.
-- Stale node paths: reread the scene tree before issuing more live node commands.
-
-## Runtime Automation Workflow
-
-Use this whenever the current MCP surface exposes `godot_runtime_*` tools. If those tools are absent, only use it when a real project-side runtime harness already exists.
-
-- First inspect the available automation surface.
-  - Check the MCP tool list for dedicated `godot_runtime_*` tools first.
-  - Search the project for an existing debug/test harness, local automation server, screenshot helper, or deterministic test runner.
-  - Read the harness entrypoint before using it so you know whether it targets the editor process or the running game process.
-- Treat editor-side and runtime-side code as different environments.
-  - `godot_editor_execute_gdscript` runs in the editor/plugin context.
-  - The current `godot_runtime_*` tools target the running game process through the AI Bridge runtime harness.
-  - A project-specific fallback still needs its own harness, test scene, autoload, CLI, or transport to accept input commands and emit screenshots or state snapshots.
-- Prefer automation evidence in this order:
-  - dedicated `godot_runtime_*` tools
-  - project-provided deterministic harness that writes artifacts or structured results
-  - manual in-engine verification
-- For input automation:
-  - Prefer real input-event injection for UI, cursor, and focus-sensitive checks.
-  - Prefer action-level helpers only for gameplay semantics where position and event routing do not matter.
-  - Make the target control easy to hit before running: deterministic position, visible size, and obvious text or placeholder.
-  - For temporary UI targets, start with the preset `Label`, `Button`, or `LineEdit` payloads instead of discovering properties from scratch.
-- For screenshot automation:
-  - Prefer deterministic output paths and stable capture timing.
-  - Pair screenshots with structured state, logs, or scene assertions so visual claims are not based on a single image alone.
-- If no runtime harness exists, do not pretend the editor bridge can replace it. Call out the verification limit explicitly.
-
-## Checklists
-
-### Session Loop
-
-- Keep one live connection alive when the editor is available.
-- Reinspect current state before a new edit burst.
-- Make one coherent change set.
-- Refresh or save based on where the change happened.
-- Validate touched files.
-- Run the relevant scene.
-- Inspect runtime output and errors.
-- Update the QA inventory if new states or claims appear.
-
-### Validation And Runtime Checks
-
-- Structural changes: `godot_validate_scene`
-- Script changes: `godot_validate_script`
-- Runtime/editor issues: `godot_editor_get_errors`
-- General trace output: `godot_editor_get_output`
-- Longer or incremental log review: `godot_editor_get_log_file`
-- Focused introspection: `godot_editor_execute_gdscript`
-- Runtime automation: `godot_runtime_status`, `godot_runtime_wait`, `godot_runtime_press_action`, `godot_runtime_release_action`, `godot_runtime_tap_action`, `godot_runtime_mouse_move`, `godot_runtime_click`, `godot_runtime_type_text`, `godot_runtime_capture_screenshot`
-
-When using `godot_editor_execute_gdscript`:
-
-- Keep scripts short and diagnostic.
-- Prefer returning structured values.
-- Treat the result as editor-side inspection evidence, not proof that a player-facing interaction works.
-
-### Signoff
-
-- Coverage is explicit against the QA inventory.
-- Touched scenes and scripts were validated.
-- The final scene tree or file structure was rechecked after edits.
-- A runtime pass was completed for behavior-affecting changes.
-- The response clearly distinguishes between validated behavior and assumptions.
-- If the claim depends on player input, timing, or visuals, manual in-engine verification or an existing automated harness was used.
-- Any missing evidence is called out explicitly.
-
-## Visual Evidence And Limits
-
-This is still the largest difference from `playwright-interactive`, even after adding runtime tools.
-
-- `godot-mcp` now exposes first-class runtime input and screenshot tools through `godot_runtime_*`, but the workflow is still less browser-like than Playwright.
-- The bridge remains split across editor-side control and runtime-side automation. Keep those environments conceptually separate.
-- Do not claim visual QA is complete from scene tree and log output alone.
-- If a task depends on visuals, layout, animation timing, or gameplay feel, use `godot_runtime_capture_screenshot` or an equivalent project artifact when possible; otherwise inspect the running Godot window manually.
-- If the project can save screenshots to disk, review them directly and reference the path.
-- If no visual artifact exists, describe the verification limit plainly.
-
-## MCP Tool Quick Reference
-
-### MCP vs File Editing 决策表
-
-| 操作类型 | 推荐方式 | 原因 |
-|---------|---------|------|
-| GDScript (.gd) | 文件编辑 | 纯文本，直接编辑安全 |
-| Shader (.gdshader) | 文件编辑 | 纯文本，直接编辑安全 |
-| 场景结构 (.tscn) | **MCP** | 复杂格式，易损坏 |
-| 节点属性 | **MCP** | 运行时状态，需编辑器同步 |
-| AnimationPlayer | **MCP** | 结构复杂，支持播放控制 |
-| TileMapLayer/GridMap | **MCP** | 坐标系统复杂 |
-| SpriteFrames (.tres) | resource 检查 + 文件编辑 | MCP 只读，需手动编辑 |
-| project.godot | 文件编辑或 MCP | 均可 |
-
-### Tool 分类速查
-
-| 工具 | 用途 | 常用操作 |
-|------|------|---------|
-| **scene** | 场景管理 | open, save, create |
-| **node** | 节点操作 | get_properties, find, create, update, delete, reparent, attach_script, connect_signal |
-| **editor** | 编辑器控制 | run, stop, screenshot_game, get_log_messages, set_viewport_2d |
-| **project** | 项目信息 | get_info, get_settings |
-| **animation** | AnimationPlayer | list_players, get_info, play, stop, add_keyframe |
-| **tilemap** | TileMapLayer | get_cell, set_cell, get_used_cells |
-| **gridmap** | GridMap | get_cell, set_cell, get_used_cells |
-| **resource** | 资源检查 | get_info (SpriteFrames, TileSet, Material 等) — **只读** |
-| **scene3d** | 3D 空间 | get_spatial_info, get_bounds |
-| **godot_docs** | 文档获取 | fetch_class, fetch_page |
-| **input** | 输入注入 | get_map, sequence, type_text |
-| **profiler** | 性能分析 | snapshot, start/stop/get_data, get_active_processes |
-
-### Common Workflows
-
-**播放动画：** animation.list_players → animation.get_info → animation.play
-
-**编辑 SpriteFrames：** node.get_properties → resource.get_info → Read/Edit .tres 文件
-
-**测试玩家输入：** editor.run → input.get_map → input.sequence → editor.screenshot_game
-
-**性能分析：** profiler.snapshot → profiler.start → profiler.get_data
-
-### MCP Resources
-
-- `godot://scene/current` — 当前打开的场景
-- `godot://scene/tree` — 场景树完整层级
-- `godot://script/current` — 当前打开的脚本
-
-### Common Mistakes
-
-| 错误 | 正确做法 |
-|------|---------|
-| 用 MCP 编辑 GDScript | 直接使用 Read/Edit 工具 |
-| 用 animation 工具操作 SpriteFrames | SpriteFrames 是资源，用 resource 检查 + 文件编辑 |
-| 手动编辑 .tscn 场景文件 | 使用 scene/node MCP 工具 |
-| 不知道游戏是否在运行 | editor.get_state 检查状态 |
-
-## Common Failure Modes
-
-- `godot_connect` times out: Godot is not running, the AI Bridge plugin is disabled, or the port/host is wrong.
-- `Not connected to Godot editor`: reconnect before using `godot_editor_*` tools.
-- The shell workspace and the connected editor project differ: if the user asked to work against the running editor, continue on the connected project and mention the difference briefly instead of treating it as a blocker.
-- `No scene open`: open a scene explicitly with `godot_editor_open_scene`.
-- `Node not found`: reacquire the scene tree and verify the path before issuing another command.
-- External edits do not appear in the editor: run `godot_editor_refresh_filesystem`.
-- `godot_editor_execute_gdscript` compile failures: inspect `godot_editor_get_errors` and `godot_editor_get_log_file`.
-- Runtime automation tools time out or fail: make sure the scene is actually running, the runtime harness autoload is loaded, and the request targets the running game rather than the editor.
-- Older Godot or Claude-oriented notes may mention tools that are not in the current MCP surface. Use the reference file below and `godot_help` as the source of truth.
-
-## References
-
-Read [references/live-editor-tool-map.md](references/live-editor-tool-map.md) when you need the current tool names, common payload shapes, or drift notes from the older Godot skill repo.
-Read [references/fast-probe-presets.md](references/fast-probe-presets.md) when you need a fast temporary `Label`, `Button`, or `LineEdit` target for runtime or screenshot verification.
-Read [references/runtime-automation-extension-points.md](references/runtime-automation-extension-points.md) when you need the current limits, the recommended runtime harness shape, or the future runtime tool set this skill should prefer when it exists.
+- 说明使用了哪些证据：MCP 输出、静态搜索、文件检查、运行输出或人工缺口。
+- 区分“已验证行为”和“基于文件/配置的推断”。
+- 如果跳过 MCP，说明原因和使用的 fallback。
+- 如果需要的 MCP 工具未暴露，不要编造工具名；记录缺口并使用最安全的可用路径。

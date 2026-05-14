@@ -13,7 +13,8 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_57t8n")
 config_path = "res://config/vtuber.cfg"
-current_provider = "DeepSeek"
+current_provider = "deepseek"
+fake_stream_chars_per_second = 20.0
 current_model = "deepseek-v4-flash"
 
 [node name="GDCubismUserModel" type="GDCubismUserModel" parent="." unique_id=1936184614]
@@ -191,7 +192,7 @@ scale = Vector2(0.1, 0.1)
 
 [node name="Live2dController" type="GDCubismEffectCustom" parent="GDCubismUserModel" unique_id=969826744]
 script = ExtResource("2_vci4u")
-config_path = null
+config_path = "res://config/vtuber.cfg"
 
 [connection signal="chunk_received" from="." to="." method="_on_chunk_received"]
 [connection signal="cubism_epilogue" from="GDCubismUserModel/Live2dController" to="GDCubismUserModel/Live2dController" method="_on_cubism_epilogue"]

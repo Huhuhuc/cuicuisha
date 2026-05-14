@@ -41,7 +41,7 @@ var parameters: Dictionary = {}
 ## [param args] LLM 传入的参数字典。
 ## 返回工具执行结果文本。基类默认实现输出错误并返回空字符串。
 ## 删除条件：当工具执行接口签名变更时。
-func execute(args: Dictionary) -> String:
+func execute(_args: Dictionary) -> String:
 	push_error("LLMTool.execute() 未重写: " + name)
 	return ""
 
@@ -58,5 +58,4 @@ func to_dict() -> Dictionary:
 			"parameters": parameters,
 		}
 	}
-
 

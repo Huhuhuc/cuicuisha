@@ -105,7 +105,7 @@ func _on_barrage_received(user: String, text: String, metadata: Dictionary) -> v
 			_render_sc(user, text, int(metadata.get("amount", 0)))
 			_render_chat_line(user, text, Color(1.0, 0.85, 0.25))
 			_spawn_danmaku(text, Color(1.0, 0.85, 0.25))
-			_add_affection(int(metadata.get("amount", 0)) / 10)
+			_add_affection(int(float(metadata.get("amount", 0)) / 10.0))
 		"gift":
 			_render_gift(user, str(metadata.get("gift_id", text)))
 		"player":
@@ -133,7 +133,7 @@ func _render_chat_line(user: String, text: String, color: Color) -> void:
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	chat_list.add_child(label)
 	await get_tree().process_frame
-	chat_display.scroll_vertical = chat_display.get_v_scroll_bar().max_value
+	chat_display.scroll_vertical = int(chat_display.get_v_scroll_bar().max_value)
 
 
 ## 生成飘屏弹幕，由 DanmakuLabel 组件自包含动画和销毁。

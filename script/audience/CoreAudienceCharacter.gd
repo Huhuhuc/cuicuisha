@@ -1,3 +1,4 @@
+@tool
 class_name CoreAudienceCharacter
 extends "res://script/vtuber/BaseCharacterLLM.gd"
 
@@ -96,7 +97,7 @@ func receive_anchor_reply(full_text: String) -> void:
 	_state = AudienceState.COOLDOWN
 	var wait_time := randf_range(min_cooldown, max_cooldown)
 	_cooldown_timer.start(wait_time)
-	history.append(LLMMessage.new("user", "%s%s" % [_reply_prefix, trimmed]))
+	_append_history_message(LLMMessage.new("user", "%s%s" % [_reply_prefix, trimmed]))
 	_trim_runtime_memory()
 
 
@@ -219,8 +220,4 @@ func _sanitize_viewer_text(raw_text: String) -> String:
 func _trim_runtime_memory() -> void:
 	var max_messages := maxi(1, max_memory_rounds) * 2 + 1
 	while history.size() > max_messages:
-		history.remove_at(1)
-	if history_str.size() > 0:
-		history_str.clear()
-		for msg: LLMMessage in history:
-			history_str.append(msg._to_string())
+		_remove_history_at(1)
