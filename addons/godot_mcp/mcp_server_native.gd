@@ -209,7 +209,7 @@ func _get_plugin_name() -> String:
 	return "MCP"
 
 func _get_plugin_icon() -> Texture2D:
-	return preload("res://addons/godot_mcp/icon.svg")
+	return preload("res://addons/godot_mcp/icon.png")
 
 func get_native_server() -> RefCounted:
 	return _native_server
