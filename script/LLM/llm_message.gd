@@ -13,6 +13,8 @@ var role: String
 var content: String
 ## 该条消息的 token 数，由 API usage 填充。
 var token_count: int
+## DeepSeek reasoner 模型的推理内容，重入时必须传回。
+var reasoning_content: String = ""
 
 
 ## 初始化消息。
@@ -30,7 +32,10 @@ func _init(p_role: String, p_content: String, p_token: int = 0) -> void:
 ## 返回包含 role 和 content 的字典。
 ## 删除条件：当消息序列化格式不再采用 OpenAI 标准时。
 func to_openai_dict() -> Dictionary:
-	return {"role": role, "content": content}
+	var dict: Dictionary = {"role": role, "content": content}
+	if role == "assistant" and reasoning_content != "":
+		dict["reasoning_content"] = reasoning_content
+	return dict
 
 
 ## 供调试用的字符串表示。

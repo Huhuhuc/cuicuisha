@@ -9,16 +9,21 @@ extends Resource
 
 @export_group("Dialogue Model")
 ## 对话阶段使用的 LLM Provider 名称，对应 config/model_setting.cfg 中的注册名。
+## 空字符串时回退到全局默认 Provider（[code]default_provider[/code] 配置项）。
 @export var dialogue_provider: String = ""
-## 对话阶段使用的模型名称，如 "gpt-4o" / "deepseek-v4-chat"。
+## 对话阶段使用的模型名称，如 [code]"gpt-4o"[/code] / [code]"deepseek-v4-chat"[/code]。
+## 空字符串时回退到 Provider 的默认模型（[code]default_model[/code] 配置项）。
 @export var dialogue_model: String = ""
 
 @export_group("Control Model")
 ## 控制 LLM 的 Provider 名称，用于 Live2D 表情/动作分析。
+## 控制 LLM 需要支持 Function Calling，驱动 [code]set_expression[/code] / [code]set_motion[/code] / [code]set_parameters[/code] 三个工具。
 @export var control_provider: String = "deepseek"
 ## 控制 LLM 的模型名称，用于 Function Calling 驱动 Live2D 参数。
+## 模型需支持 OpenAI 兼容的 function calling 协议。
 @export var control_model: String = "deepseek-v4-flash"
 ## 控制 LLM 上下文中保留的历史对话轮数，范围 0-20。
+## [code]0[/code] 无历史（仅当前对话），推荐 [code]2-5[/code] 平衡效果与 token 消耗，[code]20[/code] 为上限但 token 开销较大。
 @export_range(0, 20, 1) var context_rounds: int = 2
 ## 控制 LLM 的系统提示词，定义表情/动作分析的指令。
 @export_multiline var control_system_prompt: String = ""

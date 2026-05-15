@@ -15,8 +15,6 @@ extends Node
 
 @export_category("LLM Settings")
 
-## 开启后在控制台输出 LLM 请求/响应上下文和 Live2D 控制日志。
-@export var debug_log: bool = false
 ## 系统提示词，子类在 _ready 前赋值。
 var system_prompt: String;
 
@@ -153,7 +151,7 @@ func send_message(
 	for msg: LLMMessage in history:
 		dicts.append(msg.to_openai_dict())
 	# 打印发送给 LLM 的上下文（仅一次）
-	if debug_log:
+	if LLM.log_level >= LLM.LogLevel.VERBOSE:
 		print("[对话LLM] 发送上下文:")
 		for d: Dictionary in dicts:
 			var msg_role: String = str(d.get("role", "?"))
@@ -191,7 +189,10 @@ func _on_chunk(delta: Dictionary) -> void:
 func _on_complete(full_text: String, _finish_reason: String, usage: Dictionary) -> void:
 	# 获取当次对话的 token 用量，加入历史
 	var completion_tokens := int(usage.get("completion_tokens", 0))
-	_append_history_message(LLMMessage.new("assistant", full_text, completion_tokens))
+	var msg := LLMMessage.new("assistant", full_text, completion_tokens)
+	if _current_request != null and _current_request._full_reasoning != "":
+		msg.reasoning_content = _current_request._full_reasoning
+	_append_history_message(msg)
 	_pending_user_message_index = -1
 
 	# 获取上次对话完的 prompt_tokens 用量，供下次对话压缩历史时参考

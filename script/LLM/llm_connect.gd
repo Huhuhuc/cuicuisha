@@ -10,14 +10,30 @@ class_name LLMConnect
 extends Node
 
 
+## LogLevel 别名，保持外部 LLMConnect.LogLevel 引用兼容。
+## 删除条件：当所有外部引用迁移到 LLMConnectConfigResource.LogLevel 时。
+enum LogLevel { SILENT, SIMPLE, VERBOSE }
+
+## 运行时配置，从 .tres 文件加载。
+var config: LLMConnectConfigResource = null
+
 ## Provider 管理器实例，负责所有 provider 的注册、查询与配置。
 var providers: ProviderManager = ProviderManager.new()
 
 ## 最大并发请求数。超出时按优先级排队，游戏开始时从配置文件加载。
 var max_concurrent: int = 3
 
-## 是否使用流式传输，默认 [true]。可随时切换，影响后续请求。
-var stream: bool = true
+## 日志级别便捷访问，透传到 config。
+## 删除条件：当所有内部引用改为 config.log_level 时。
+var log_level: int:
+	get:
+		return config.log_level if config else LogLevel.SILENT
+
+## 流式传输便捷访问，透传到 config。
+## 删除条件：当所有内部引用改为 config.stream 时。
+var stream: bool:
+	get:
+		return config.stream if config else true
 
 ## 当前正在进行的请求列表。
 var _active_requests: Array[LLMRequest] = []
@@ -51,12 +67,19 @@ static func estimate_messages_tokens(messages: Array) -> int:
 ## 加载成功后标记 [member config_loaded] 为 true。
 ## 删除条件：当 LLMConnect 不再作为 autoload 节点或配置加载方式变更时。
 func _ready() -> void:
+	# 加载运行时配置 Resource
+	config = load("res://resources/LLM/default_llm_config.tres") as LLMConnectConfigResource
+	if config == null:
+		config = LLMConnectConfigResource.new()
+		push_warning("[LLMConnect] 未找到配置 Resource，使用默认值")
+
 	var ok: bool = providers.load_from_config(func(concurrent_limit: int) -> void:
 		self.max_concurrent = concurrent_limit
 	)
 	if ok:
 		config_loaded = true
-		print("[LLMConnect] 配置加载成功，max_concurrent: %d" % max_concurrent)
+		if log_level >= LogLevel.VERBOSE:
+			print("[LLMConnect] 配置加载成功，max_concurrent: %d" % max_concurrent)
 	else:
 		push_error("[LLMConnect] 配置加载失败，LLM 功能不可用")
 

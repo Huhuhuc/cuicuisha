@@ -28,9 +28,6 @@ var _pending_messages: Array = []
 var _initialized: bool = false
 var _expression_started_this_round: bool = false
 
-## 由 VtuberCharacter 传入，控制是否输出调试日志。
-var debug_log: bool = false
-
 
 ## 模型初始化时触发，获取模型引用并加载控制配置。
 ## [param model] 初始化完成的 Live2D 模型实例。
@@ -135,7 +132,7 @@ func analyze_and_apply(full_text: String, character_prompt: String, recent_histo
 	_retry_count = 0
 
 	# 打印发送给控制 LLM 的上下文
-	if debug_log:
+	if LLM.log_level >= LLM.LogLevel.VERBOSE:
 		print("[控制LLM] 发送上下文:")
 		for d: Dictionary in messages:
 			var role: String = str(d.get("role", "?"))
@@ -191,7 +188,7 @@ func _on_control_error(msg: String) -> void:
 	_current_request = null
 	_retry_count += 1
 	if _retry_count <= _max_retries:
-		if debug_log:
+		if LLM.log_level >= LLM.LogLevel.VERBOSE:
 			print("[Live2DController] 控制请求失败(第%d次)，正在重试: %s" % [_retry_count, msg])
 		_send_control_request()
 	else:
@@ -206,7 +203,7 @@ func _on_expression_started(expression_id: String) -> void:
 	if _expression_started_this_round:
 		return
 	_expression_started_this_round = true
-	if debug_log:
+	if LLM.log_level >= LLM.LogLevel.SIMPLE:
 		print("[Live2D控制] 表情已启动: %s" % expression_id)
 	expression_started.emit(expression_id)
 

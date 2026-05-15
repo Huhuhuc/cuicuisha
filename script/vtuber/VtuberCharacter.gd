@@ -75,7 +75,7 @@ func submit_chat_message(new_text: String, priority: int = 0) -> void:
 	if not _presentation_finished:
 		response_error.emit("角色表现仍在进行中，拒绝覆盖当前字幕")
 		return
-	if debug_log:
+	if LLM.log_level >= LLM.LogLevel.SIMPLE:
 		print("输入: %s" % new_text)
 	_response_buffer = ""
 	_final_response_text = ""
@@ -126,7 +126,7 @@ func _on_chunk_received(delta: String) -> void:
 ## [param usage] token 用量字典。
 ## 删除条件：当两阶段管线的编排逻辑移至独立的管线管理器时。
 func _on_complete(full_text: String, _finish_reason: String, usage: Dictionary) -> void:
-	if debug_log:
+	if LLM.log_level >= LLM.LogLevel.SIMPLE:
 		print("[对话LLM] 完成: %s" % full_text)
 	super._on_complete(full_text, _finish_reason, usage)
 	_final_response_text = _response_buffer if _response_buffer != "" else full_text
@@ -139,7 +139,6 @@ func _on_complete(full_text: String, _finish_reason: String, usage: Dictionary) 
 		var start_idx: int = maxi(1, end_idx - rounds * 2)
 		for i: int in range(start_idx, end_idx):
 			recent.append(history[i])
-		_live2d_controller.debug_log = debug_log
 		_live2d_controller.analyze_and_apply(full_text, system_prompt, recent, _on_control_complete)
 	else:
 		_control_finished = true
@@ -153,7 +152,7 @@ func _on_control_complete(error_msg: String = "") -> void:
 	_control_finished = true
 	if error_msg != "":
 		push_warning("Live2D控制失败: %s，仅输出文本" % error_msg)
-	elif debug_log:
+	elif LLM.log_level >= LLM.LogLevel.SIMPLE:
 		print("[Live2D控制] 表情/动作已应用")
 	_start_fake_stream_if_needed()
 	_try_finish_presentation()

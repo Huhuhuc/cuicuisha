@@ -42,6 +42,8 @@ var _response_body: PackedByteArray = []
 var _stream_buffer: String = ""
 ## 已累积的完整响应文本内容。
 var _full_content: String = ""
+## 已累积的完整推理内容（DeepSeek reasoner 模型特有，重入时必须传回）。
+var _full_reasoning: String = ""
 ## 结束原因，如 [stop]、[tool_calls]。
 var _finish_reason: String = ""
 ## 本次响应中累积的工具调用列表。
@@ -76,6 +78,12 @@ var _tool_call_rounds: int = 0
 var _max_tool_call_rounds: int = 4
 ## 请求是否已经真正启动 HTTP 连接。
 var _started: bool = false
+## 非 200 HTTP 响应码，0 表示正常。
+var _non_200_code: int = 0
+## 请求开始时间（毫秒），用于超时检测。
+var _start_msec: int = 0
+## 请求超时时间（秒）。
+const REQUEST_TIMEOUT_SECONDS: float = 30.0
 
 ## 缓存的请求路径。
 var _req_path: String = ""
@@ -140,6 +148,7 @@ func start() -> void:
 	if _started or is_done():
 		return
 	_started = true
+	_start_msec = Time.get_ticks_msec()
 	_start_request()
 
 
@@ -150,9 +159,11 @@ func _start_request() -> void:
 	_response_body.clear()
 	_stream_buffer = ""
 	_full_content = ""
+	_full_reasoning = ""
 	_finish_reason = ""
 	_tool_calls.clear()
 	_usage.clear()
+	_non_200_code = 0
 	state = State.CONNECTING
 
 	# 构建请求体
@@ -201,7 +212,9 @@ func _build_request_body() -> Dictionary:
 		for t: LLMTool in _pending_tools:
 			tools_arr.append(t.to_dict())
 		body_dict["tools"] = tools_arr
-		body_dict["tool_choice"] = _build_tool_choice()
+		var choice: Variant = _build_tool_choice()
+		if choice != null:
+			body_dict["tool_choice"] = choice
 
 	if _response_format_mode == "json_object":
 		body_dict["response_format"] = {"type": "json_object"}
@@ -214,9 +227,12 @@ func _build_request_body() -> Dictionary:
 
 
 ## 构建 tool_choice 字段，支持 auto/required/none 或指定 function name。
-## 返回 OpenAI-compatible tool_choice 值。
+## [param _tool_choice_override] 为 false 时不发送 tool_choice（兼容不支持该参数的模型）。
+## 返回 OpenAI-compatible tool_choice 值，或 null 表示不包含。
 ## 删除条件：当工具选择策略改由 Provider Adapter 处理时。
 func _build_tool_choice() -> Variant:
+	if _tool_choice_override == false:
+		return null
 	if _tool_choice_override == null:
 		return "auto"
 	if typeof(_tool_choice_override) == TYPE_DICTIONARY:
@@ -233,9 +249,14 @@ func _build_tool_choice() -> Variant:
 
 
 ## 推进请求状态机一步。应在每帧调用一次。
+## 超时检测：超过 REQUEST_TIMEOUT_SECONDS 未完成则报错。
 ## 删除条件：当请求驱动方式从帧轮询改为异步回调时。
 func tick() -> void:
 	if not _started or state == State.IDLE or state == State.COMPLETED or state == State.ERROR or state == State.TOOL_CALLING:
+		return
+
+	if Time.get_ticks_msec() - _start_msec > REQUEST_TIMEOUT_SECONDS * 1000.0:
+		_set_error("请求超时 (%.0fs) | state=%d | model=%s" % [REQUEST_TIMEOUT_SECONDS, state, _model])
 		return
 
 	_http.poll()
@@ -267,7 +288,7 @@ func _tick_connecting() -> void:
 
 
 ## 处理请求发送阶段的状态转换。
-## 请求发送完毕后转入 READING 状态。
+## 请求发送完毕后转入 READING 状态；非 200 响应收集错误体后直接报错。
 ## 删除条件：当 HTTP 请求状态机实现变更时。
 func _tick_requesting() -> void:
 	var status: int = _http.get_status()
@@ -275,7 +296,13 @@ func _tick_requesting() -> void:
 		HTTPClient.STATUS_REQUESTING:
 			pass
 		HTTPClient.STATUS_BODY:
-			state = State.READING
+			var resp_code: int = _http.get_response_code()
+			if resp_code != 200:
+				# 非 200 响应：读取完整错误体后报错，不进入 SSE 解析
+				state = State.READING
+				_non_200_code = resp_code
+			else:
+				state = State.READING
 		HTTPClient.STATUS_CONNECTED:
 			state = State.READING
 		HTTPClient.STATUS_CONNECTION_ERROR:
@@ -298,9 +325,13 @@ func _tick_reading() -> void:
 
 
 ## 处理收到的原始字节块，分流式与非流式。
+## 非 200 响应统一累积到 _response_body 用于错误报告。
 ## [param data] 从 HTTP 响应中读取的原始字节数组。
 ## 删除条件：当数据分派逻辑变更时。
 func _process_chunk(data: PackedByteArray) -> void:
+	if _non_200_code != 0:
+		_response_body.append_array(data)
+		return
 	if _is_stream:
 		_stream_buffer += data.get_string_from_utf8()
 		_parse_sse_buffer()
@@ -353,6 +384,10 @@ func _parse_sse_buffer() -> void:
 			if _on_chunk.is_valid():
 				_on_chunk.call(delta)
 
+		# reasoning_content delta（DeepSeek reasoner 模型的思维链）
+		if delta.has("reasoning_content") and delta["reasoning_content"] != null:
+			_full_reasoning += str(delta["reasoning_content"])
+
 		# tool_calls delta
 		if delta.has("tool_calls"):
 			_accumulate_tool_calls(delta["tool_calls"])
@@ -386,10 +421,21 @@ func _accumulate_tool_calls(delta_tool_calls: Array) -> void:
 
 
 ## 响应读取完毕后，解析最终结果并检查是否需要执行工具。
-## 流式模式直接从累积数据解析；非流式模式从完整响应体解析 JSON。
+## 非 200 响应直接报错并输出错误体；正常响应分流式与非流式解析。
 ## 删除条件：当响应完成处理逻辑变更时。
 func _finish_reading() -> void:
+	if _non_200_code != 0:
+		var error_body: String = _response_body.get_string_from_utf8()
+		_set_error("HTTP %d | model=%s | body=%s" % [_non_200_code, _model, error_body.left(500)])
+		return
 	if _is_stream:
+		# 处理 SSE 缓冲区中可能残留的数据
+		if not _stream_buffer.strip_edges().is_empty():
+			_parse_sse_buffer()
+		if _full_content.is_empty() and _tool_calls.is_empty():
+			push_warning("[LLMRequest] 流式响应为空 | model=%s | finish_reason=%s | buffer残余=%d字节" % [_model, _finish_reason, _stream_buffer.length()])
+			if not _stream_buffer.strip_edges().is_empty():
+				push_warning("[LLMRequest] buffer 内容(前300字): %s" % _stream_buffer.left(300))
 		for tc: LLMToolCall in _tool_calls:
 			var raw: String = str(tc.function_arguments.get("_raw", ""))
 			if raw != "":
@@ -453,6 +499,9 @@ func _execute_tool_calls() -> void:
 		"role": "assistant",
 		"tool_calls": [],
 	}
+	# DeepSeek reasoner 模型要求重入时传回 reasoning_content
+	if _full_reasoning != "":
+		assistant_msg["reasoning_content"] = _full_reasoning
 	for tc: LLMToolCall in _tool_calls:
 		assistant_msg["tool_calls"].append({
 			"id": tc.id,
@@ -514,6 +563,8 @@ func _complete() -> void:
 func _set_error(msg: String) -> void:
 	_error_msg = msg
 	state = State.ERROR
+	if _connect != null and _connect.log_level >= LLMConnect.LogLevel.VERBOSE:
+		print("[LLMRequest] 错误 | model=%s | %s" % [_model, msg])
 	if _on_error.is_valid():
 		_on_error.call(msg)
 	if _connect != null:
