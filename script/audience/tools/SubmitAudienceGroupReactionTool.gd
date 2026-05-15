@@ -21,6 +21,7 @@ func _init(display_name: String = "", group_id: String = "", on_result_ready: Ca
 	strict = STRICT_SCHEMA
 	parameters = {
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"reaction_type": {
 				"type": "string",

@@ -17,6 +17,7 @@ func _init(on_action_ready: Callable = Callable()) -> void:
 	strict = STRICT_SCHEMA
 	parameters = {
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"action_type": {
 				"type": "string",

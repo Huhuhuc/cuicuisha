@@ -39,13 +39,14 @@ func _ready() -> void:
 ## 删除条件：当群体事件提交接口被重构为统一事件总线时。
 func submit_audience_event(event: AudienceEvent, priority: int = -1) -> void:
 	if Time.get_ticks_msec() < _tool_failure_backoff_until_msec:
+		push_warning("[群体观众] %s 退避中，跳过 (剩余 %.1fs)" % [display_name, (_tool_failure_backoff_until_msec - Time.get_ticks_msec()) / 1000.0])
 		return
 	var request_priority := message_priority if priority < 0 else priority
 	_pending_tool_result = null
 	send_message(
 		JSON.stringify(event.to_llm_context()),
 		request_priority,
-		SubmitAudienceGroupReactionTool.TOOL_NAME,
+		false,
 		true
 	)
 
@@ -58,18 +59,23 @@ func submit_audience_event(event: AudienceEvent, priority: int = -1) -> void:
 func _on_complete(full_text: String, finish_reason: String, usage: Dictionary) -> void:
 	super._on_complete(full_text, finish_reason, usage)
 	if _pending_tool_result == null:
-		_record_tool_failure("观众群体 LLM 未调用 submit_audience_group_reaction，已丢弃本轮输出: %s" % full_text.left(120))
+		_record_tool_failure("[群体观众] %s LLM 未调用工具 | finish_reason=%s | 连续失败=%d" % [display_name, finish_reason, tool_failure_count + 1])
 		return
 	tool_failure_count = 0
 	_tool_failure_backoff_until_msec = 0
+	if LLM.log_level >= LLM.LogLevel.SIMPLE:
+		var samples: Array = _pending_tool_result.metadata.get("sample_messages", [])
+		var mood: String = _pending_tool_result.metadata.get("mood", "?")
+		var activity: String = _pending_tool_result.metadata.get("activity", "?")
+		print("[氛围弹幕] %s | mood=%s activity=%s | %s" % [display_name, mood, activity, ", ".join(samples)])
 	audience_result_ready.emit(_pending_tool_result)
 	_pending_tool_result = null
 
 
-## 拼接 persona_prompt 与 preference_prompt，附加强制 Tool Call 指令。
+## 拼接 persona_prompt 与 preference_prompt，附加强制 Tool Call 指令和示例。
 ## 删除条件：当系统提示词构建逻辑迁移到外部资源或配置驱动时。
 func _build_system_prompt() -> String:
-	return "%s\n%s\n你必须调用 submit_audience_group_reaction 工具提交群体反应，禁止输出普通文本、解释或 markdown。sample_messages 必须包含 2-5 条非空短弹幕，每条像真实直播间观众发言，不要编号，不要写候选说明。" % [
+	return "%s\n%s\n你必须且只能调用 submit_audience_group_reaction 工具提交群体反应，禁止输出任何普通文本、解释或 markdown。sample_messages 必须包含 2-5 条非空短弹幕，每条像真实直播间观众发言，不要编号，不要写候选说明。\n示例：{\"reaction_type\":\"chat\",\"mood\":\"positive\",\"activity\":\"normal\",\"sample_messages\":[\"哈哈哈\",\"太好笑了吧\",\"确实\"],\"representative_question\":\"\",\"reason\":\"被主播逗笑\"}" % [
 		persona_prompt,
 		preference_prompt,
 	]
@@ -93,4 +99,5 @@ func _on_group_tool_result(result: AudienceEventResult) -> void:
 func _record_tool_failure(message: String) -> void:
 	tool_failure_count += 1
 	_tool_failure_backoff_until_msec = Time.get_ticks_msec() + int(tool_failure_backoff_seconds * 1000.0)
-	print(message)
+	if LLM.log_level >= LLM.LogLevel.SIMPLE:
+		print(message)

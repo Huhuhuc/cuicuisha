@@ -53,9 +53,11 @@ func _ready() -> void:
 ## 删除条件：当事件发布流程被合并到事件总线或由 AudienceEventHub 统一接管时。
 func publish_result(event_result: AudienceEventResult) -> void:
 	if event_result == null:
+		push_warning("[观众调度器] publish_result 收到 null")
 		return
 	var validated_result := _validate_result_for_publish(event_result)
 	if validated_result == null:
+		push_warning("[观众调度器] 校验未通过，结果已丢弃 | type=%s | viewer=%s" % [event_result.result_type, event_result.viewer_name])
 		return
 	if _queue_atmosphere_messages(validated_result):
 		return
@@ -249,6 +251,7 @@ func _queue_atmosphere_messages(result: AudienceEventResult) -> bool:
 		return false
 	var sample_messages: Array = result.metadata.get("sample_messages", [])
 	if sample_messages.is_empty():
+		push_warning("[观众调度器] 氛围结果缺少 sample_messages | group=%s" % result.audience_group)
 		return false
 	var cleaned_messages: Array[String] = []
 	for item: Variant in sample_messages:
