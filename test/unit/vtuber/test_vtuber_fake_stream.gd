@@ -2,6 +2,7 @@ extends GutTest
 
 const COVERED_SCRIPTS: Array[String] = [
 	"res://script/vtuber/VtuberCharacter.gd",
+	"res://script/vtuber/resources/VtuberCharacterConfigResource.gd",
 ]
 
 const VtuberScript := preload("res://script/vtuber/VtuberCharacter.gd")
@@ -9,6 +10,7 @@ const VtuberScript := preload("res://script/vtuber/VtuberCharacter.gd")
 
 func _make_vtuber() -> Node:
 	var vtuber: Node = VtuberScript.new()
+	vtuber.character_config = VtuberCharacterConfigResource.new()
 	vtuber.label = Label.new()
 	add_child_autoqfree(vtuber)
 	vtuber.add_child(vtuber.label)
@@ -64,3 +66,18 @@ func test_non_stream_full_text_can_be_presented() -> void:
 	vtuber._start_fake_stream_if_needed()
 
 	assert_eq(vtuber.label.text, "full text")
+
+
+func test_vtuber_character_config_resource_applies_prompt_and_model() -> void:
+	var vtuber := _make_vtuber()
+	var config := VtuberCharacterConfigResource.new()
+	config.default_system_prompt = "resource prompt"
+	config.dialogue_provider = "deepseek"
+	config.dialogue_model = "deepseek-v4-flash"
+	vtuber.character_config = config
+
+	vtuber._apply_character_config()
+
+	assert_eq(vtuber.system_prompt, "resource prompt")
+	assert_eq(vtuber.get("current_provider"), "deepseek")
+	assert_eq(vtuber.get("current_model"), "deepseek-v4-flash")

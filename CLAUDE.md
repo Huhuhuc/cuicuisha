@@ -11,11 +11,13 @@
 ## 目录结构
 
 ```
-config/          # LLM Provider、模型密钥、VTuber 角色配置
+config/          # LLM Provider、模型密钥
 scene/           # Godot 场景文件（Entry / LiveStream / Vtuber）
 script/LLM/      # LLM 集成层（连接、消息、工具调用、Provider 管理）
 script/vtuber/   # VTuber 角色（基类、Live2D 控制、Function Calling 工具）
-script/livestream/ # 直播逻辑（弹幕源、本地模拟器、主场景控制器）
+script/audience/ # 观众系统（调度器、事件中心、群体管理、榜上观众、经济模型）
+script/livestream/ # 直播逻辑（主场景控制器、礼物资源）
+resources/       # Godot Resource 文件（角色配置、礼物目录、观众配置、会话配置）
 addons/          # gd_cubism（Live2D）、godot_mcp（MCP 桥接）、gut（测试）
 assets/          # Live2D 模型、直播素材
 third_party/     # git 子模块（gd_cubism、live-scene）
@@ -70,8 +72,11 @@ third_party/     # git 子模块（gd_cubism、live-scene）
 | `VtuberCharacter` | `script/vtuber/VtuberCharacter.gd` | VTuber 角色：两阶段管线协调、字幕呈现 |
 | `Live2DController` | `script/vtuber/Live2DController.gd` | 控制 LLM：分析对话 → 驱动 Live2D 表情/动作 |
 | `LiveStream` | `script/livestream/LiveStream.gd` | 直播主场景：弹幕渲染、礼物系统、优先级队列 |
-| `BarrageSource` | `script/livestream/BarrageSource.gd` | 弹幕事件源基类 |
-| `LocalSimulator` | `script/livestream/LocalSimulator.gd` | 本地弹幕模拟器（开发调试用） |
+| `AudienceDirector` | `script/audience/AudienceDirector.gd` | 观众调度入口：消费校验、主播回复上下文、事件路由 |
+| `AudienceEventHub` | `script/audience/AudienceEventHub.gd` | 直播间内部事件总线：子源连接、主播回复广播 |
+| `AudienceModelSelector` | `script/audience/AudienceModelSelector.gd` | 按 performance_level 选择最低满足模型 |
+| `AudienceGroupManager` | `script/audience/groups/AudienceGroupManager.gd` | 群体意识弹幕管理：Profile 加载、群体分发 |
+| `RankedViewerManager` | `script/audience/ranked_viewers/RankedViewerManager.gd` | 榜上观众管理：持久粉丝人格、钱包、经济模型 |
 
 ### LLM Function Calling 工具
 
@@ -95,7 +100,11 @@ third_party/     # git 子模块（gd_cubism、live-scene）
 |------|------|------|
 | `config/model_setting.cfg` | Provider 注册、模型配置、默认值 | 是 |
 | `config/model_secrets.local.cfg` | API 密钥 | **否**（gitignore） |
-| `config/vtuber.cfg` | VTuber 角色设定、控制模型配置、系统提示词 | 是 |
+| `resources/vtuber/default_vtuber_config.tres` | VTuber 角色设定、控制模型配置、系统提示词 | 是 |
+| `resources/livestream/gifts/default_gift_catalog.tres` | 礼物类型目录（名称、价格、好感度、图标） | 是 |
+| `resources/audience/groups/*.tres` | 观众群体 Profile（权重、阈值、触发规则） | 是 |
+| `resources/audience/ranked_viewers/*.tres` | 榜上观众 Profile（属性、钱包配置） | 是 |
+| `resources/audience/session/default_session.tres` | 直播会话配置（触发阈值、优先级、经济参数） | 是 |
 
 ## 开发约束
 

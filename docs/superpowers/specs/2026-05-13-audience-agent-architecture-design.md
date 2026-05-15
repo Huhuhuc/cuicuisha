@@ -13,15 +13,16 @@
 - `BaseAICharacter`：提供 `system_prompt`、`history`、`send_message()`、`switch_provider()`、`compress_history()` 和 LLM 请求回调。
 - `LLMConnect`：全局 LLM 请求入口，已有并发限制和优先队列。
 - `ProviderManager.ModelConfig.performance_level`：已有 1-5 模型性能等级。
-- `BarrageHub`：统一汇聚 `barrage_received(user, text, metadata)`。
-- `LiveStream`：已有 `normal`、`gift`、`sc`、`player`、`core_viewer` 等事件渲染路径。
-- `CoreAudienceCharacter`：已证明观众角色可以继承 `BaseAICharacter` 并接入 `BarrageHub`。
+- `LiveStream`：已有 `normal`、`gift`、`sc`、`player`、`core_viewer` 等事件渲染路径，可迁移为观众事件消费入口。
+- `CoreAudienceCharacter`：已证明观众角色可以继承 `BaseAICharacter`，但不进入新目标架构。
 
 设计约束：
 
 - 不新增 LLM 客户端。
 - 不新增模型等级体系。
 - 不把公式系数、阈值或钱包内部数字交给 LLM。
+- 不接入真实直播源。
+- 不使用 `LocalSimulator` 作为新系统组成部分。
 - 具备独立 prompt、history、LLM 请求生命周期的观众对象必须继承 `BaseAICharacter`。
 
 ## 总体架构
@@ -38,18 +39,22 @@ LiveStream / VtuberCharacter / 后续游戏系统
   -> AudienceDirector 解析、校验、结算
   -> StreamSessionStats 更新
   -> AudienceEventResult
-  -> BarrageHub.barrage_received
+  -> AudienceDirector.audience_event_ready
+  -> AudienceEventHub.audience_event_received
   -> LiveStream 渲染或触发主播
 ```
 
-`AudienceDirector` 是唯一调度入口。它负责接收直播事件、调用数值模型判断是否触发 LLM、选择观众角色、选择模型等级、解析 LLM 输出，并把合法结果转成直播事件。
+`AudienceDirector` 是唯一观众调度入口。它负责接收直播事件、调用数值模型判断是否触发 LLM、选择观众角色、解析 LLM 输出，并把合法结果转成 `AudienceEventHub` 可消费的 `audience_event_ready(user, text, metadata)` 事件。模型选择不在第一版扩展，继续使用角色从 `BaseAICharacter` 继承来的 provider/model 配置与 `LLMConnect` 队列能力。
 
 LLM 只读取语义化上下文，例如“本次事件强度较高”“该观众预算紧张”“这次更偏向支持主播而不是展示身份”。LLM 不读取公式权重、阈值、原始预算数字或内部评分。
+
+观众角色和 `AudienceEventResult` 只能输出行动意图，不能直接写入 `metadata.anchor_trigger`。`AudienceDirector` 在完成数值门控、钱包校验和金额校准后，才把合法结果转换为最终直播 metadata。
 
 ## 目录结构
 
 ```text
 script/audience/
+├── AudienceEventHub.gd
 ├── AudienceDirector.gd
 ├── session/
 │   ├── StreamSessionStats.gd
@@ -83,24 +88,60 @@ config/audience/
 
 ```text
 直播间 (LiveStream.gd)
-├── Barrage (BarrageHub.gd)
-│   ├── 本地模拟器 (LocalSimulator.gd)
-│   └── 核心观众 (CoreAudienceCharacter.gd, legacy)
-└── AudienceDirector (AudienceDirector.gd)
-    ├── AudienceGroupManager (AudienceGroupManager.gd)
-    └── RankedViewerManager (RankedViewerManager.gd)
+└── 观众事件 (AudienceEventHub.gd)
+    └── 观众调度器 (AudienceDirector.gd)
+        ├── 观众群体管理器 (AudienceGroupManager.gd)
+        └── 榜上观众管理器 (RankedViewerManager.gd)
 ```
 
-`AudienceDirector` 是新系统的场景入口，两个 Manager 是它的子节点。Manager 在运行时从配置生成或持有对应的 `AudienceGroupCharacter` / `RankedViewerCharacter`，使场景树能直接观测“调度器 -> 群体池 / 榜上观众池”的架构。
+`观众事件` 是直播间内部的观众事件入口，不代表真实直播平台接入层，也不承载本地模拟器。`观众调度器` 是它的唯一子源，两个 Manager 是 `观众调度器` 的子节点。Manager 在运行时从配置生成或持有对应的 `AudienceGroupCharacter` / `RankedViewerCharacter`，使场景树能直接观测“观众事件入口 -> 观众调度器 -> 群体池 / 榜上观众池”的架构。
+
+场景节点名使用中文；脚本路径、`class_name`、配置 section、信号名和方法名保持英文可执行标识。
+
+第一版采用“静态骨架 + 动态人格节点”：
+
+```text
+scene/LiveStream.tscn 固定节点:
+直播间
+└── 观众事件
+    └── 观众调度器
+        ├── 观众群体管理器
+        └── 榜上观众管理器
+
+运行时动态节点:
+观众群体管理器
+├── 颜值观众
+├── 对话观众
+└── 游戏观众
+
+榜上观众管理器
+├── 单推老哥
+├── 高消费粉丝A
+└── ...
+```
+
+`LLMConnect` 仍是唯一 LLM 请求基础设施。每个长期存在的观众人格是独立 `BaseAICharacter` 子节点，保存自己的 prompt、history、memory、wallet 或关系状态；不得把多个持久人格塞进同一个节点，也不得为每次事件临时创建一个 LLM 节点。
+
+动态人格节点的节点名优先使用配置中的 `display_name`。逻辑索引仍使用稳定 id，例如 `appearance`、`dialogue`、`fan_001`，避免把中文显示名当作存档主键。
+
+Manager 创建的观众角色也必须进入场景树，并把角色结果信号统一上抛给 `AudienceDirector`：
+
+```text
+AudienceGroupCharacter.audience_result_ready -> AudienceGroupManager.audience_result_ready
+RankedViewerCharacter.audience_result_ready -> RankedViewerManager.audience_result_ready
+AudienceGroupManager.audience_result_ready -> AudienceDirector.publish_result
+RankedViewerManager.audience_result_ready -> AudienceDirector.publish_result
+```
 
 场景信号连接应通过 Godot 编辑器或 Godot MCP Native 写入 `.tscn`，而不是只在 `_ready()` 中临时连接：
 
 ```text
-Barrage.barrage_received -> 直播间._on_barrage_received
-AudienceDirector.barrage_ready -> 直播间._on_audience_director_barrage_ready
+观众事件.audience_event_received -> 直播间._on_audience_event_received
 虚拟主播.presentation_completed -> 直播间._on_vtuber_presentation_completed
 虚拟主播.response_error -> 直播间._on_vtuber_response_error
 ```
+
+`AudienceDirector.audience_event_ready` 不直接连到 `LiveStream`。它作为 `观众事件` 的子节点，由 `AudienceEventHub` 自动接入统一观众事件流，避免新观众系统另起一条平行事件通道。
 
 如果当前 MCP wrapper 未暴露 `connect_signal` / `update_node_property`，实施时应记录工具缺口，并使用 Godot 编辑器或 Native MCP 完成信号绑定后再保存场景。不得把手写大段 `.tscn` 作为默认路径。
 
@@ -265,26 +306,29 @@ if metadata.anchor_trigger == true:
 | 普通群体弹幕 | 否 | 只渲染，不进入主播 LLM |
 | 关注事件 | 否 | 只更新关注数与系统提示 |
 | 小额礼物 | 否 | 只渲染礼物与更新收入 |
-| 账本更新 | 否 | 不进入 `BarrageHub` 或主播队列 |
+| 账本更新 | 否 | 不进入 `AudienceEventHub` 或主播队列 |
 
 主播回复完成后：
 
 ```text
 VtuberCharacter.presentation_completed(full_text)
   -> LiveStream._on_vtuber_presentation_completed(full_text)
-  -> AudienceDirector.receive_anchor_reply(full_text, active_anchor_context)
+  -> AudienceEventHub.notify_anchor_reply(full_text)
+  -> AudienceDirector.receive_anchor_reply(full_text)
   -> AudienceDirector 生成 anchor_reply_completed 事件
   -> 更新相关 AudienceGroupCharacter 或 RankedViewerCharacter 的 history
   -> 根据节流规则触发下一轮观众反应
 ```
 
-`BarrageHub.notify_anchor_reply(full_text)` 可保留给旧 `CoreAudienceCharacter` 兼容使用。新系统的回流入口应放在 `AudienceDirector`。
+`AudienceEventHub.notify_anchor_reply(full_text)` 是主播回复后的统一回流入口。`AudienceDirector` 作为 `观众事件` 子节点实现 `receive_anchor_reply(full_text)`，由 `AudienceEventHub` 自动通知，不需要 `LiveStream` 额外持有观众系统引用。
 
 递归约束：
 
 - 一个主播回复完成事件最多触发 1 个观众群体角色和 0-1 个榜上观众角色。
 - 由 `anchor_reply_completed` 生成的普通群体弹幕默认不再次触发主播。
 - Agent 自身不能直接设置 `anchor_trigger = true`。
+
+榜上观众输出 `sc` 时，LLM 的 `amount_intent` 只是意图金额。`AudienceDirector` 必须通过该观众的 `RankedViewerWallet.clamp_action_amount()` 生成最终金额，并在 `apply_spending()` 后才更新 `StreamSessionStats` 与发布 SC metadata。
 
 ## 模型等级与优先级
 
@@ -307,7 +351,7 @@ VtuberCharacter.presentation_completed(full_text)
 | 颜值或游戏群体反应 | 5 |
 | 背景 tick 群体反应 | 1 |
 
-可以给 `ProviderManager` 增加按最低 `performance_level` 查找模型的轻量方法，但不得引入新的模型路由配置。
+第一版不修改 `ProviderManager`。`performance_level` 用于配置校准和后续人工选择模型时的能力标签；观众角色实际请求仍通过 `BaseAICharacter` 的现有 provider/model 字段和 `send_message(priority)` 进入 `LLMConnect`。
 
 ## 调用预算
 
@@ -318,18 +362,9 @@ VtuberCharacter.presentation_completed(full_text)
 - 玩家输入不受观众预算限制。
 - 高优先级榜上观众请求不能抢占正在进行的主播回复，只能进入现有优先队列。
 
-## CoreAudienceCharacter 迁移策略
+## 旧实现退场
 
-第一版不删除现有 `CoreAudienceCharacter`。
-
-实施时建议提供开关：
-
-```text
-legacy_core_audience_enabled=false
-audience_economy_enabled=true
-```
-
-新系统启用时，旧核心观众默认停用，避免两个观众闭环同时触发主播。若需要兼容演示，可把旧核心观众视为一个 `RankedViewerCharacter` 的迁移来源，但不在第一版内强制完成迁移。
+目标场景中不再保留 `Barrage`、`Barrage/核心观众` 或 `Barrage/本地模拟器` 节点，避免旧核心观众、本地模拟输入和新观众系统同时形成多个输入闭环。`CoreAudienceCharacter.gd`、`BarrageHub.gd`、`BarrageSource.gd`、`LocalSimulator.gd` 可暂时保留为旧实现参考，第一版不强制删除文件或迁移历史数据，但它们不属于新目标架构。
 
 ## 验收条件
 
@@ -339,4 +374,5 @@ audience_economy_enabled=true
 - `AudienceDirector` 是唯一能设置 `anchor_trigger` 的节点。
 - 榜上观众 SC 能触发主播回复。
 - 普通群体弹幕、关注、小额礼物默认不触发主播。
-- 新系统启用时不会与旧 `CoreAudienceCharacter` 同时递归触发主播。
+- `scene/LiveStream.tscn` 中不再存在 `Barrage`、`Barrage/核心观众` 或 `Barrage/本地模拟器` 节点。
+- 多个观众 LLM 人格表现为多个动态 `BaseAICharacter` 子节点，共用同一个 `LLMConnect`。

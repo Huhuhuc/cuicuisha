@@ -7,8 +7,7 @@
 @tool
 extends "res://script/vtuber/BaseCharacterLLM.gd"
 
-@export_file_path("*.cfg")
-var config_path: String = "res://config/vtuber.cfg"
+@export var character_config: VtuberCharacterConfigResource
 
 @export var label: Label
 @export var fake_stream_enabled: bool = true
@@ -40,18 +39,27 @@ var _presentation_finished: bool = true
 func _ready() -> void:
 	if Engine.is_editor_hint():
 		return
-	# 从配置文件加载对话提示词
-	var config: ConfigFile = ConfigFile.new()
-	var err: int = config.load(config_path)
-	if err != OK:
-		push_warning("VTuber 配置加载失败，使用默认提示词: %s (%s)" % [config_path, error_string(err)])
-	self.system_prompt = config.get_value("prompt", "default_system_prompt")
+	_apply_character_config()
 	super._ready()
 
 	# 查找场景中的 Live2D 控制器节点
 	_live2d_controller = get_node_or_null("GDCubismUserModel/Live2dController")
 	if _live2d_controller != null and not _live2d_controller.expression_started.is_connected(_on_expression_started):
 		_live2d_controller.expression_started.connect(_on_expression_started)
+
+
+## 应用角色配置 Resource 到对话参数（提示词、Provider、模型）。
+## 当配置缺失时使用空提示词和继承的默认模型。
+## 删除条件：当角色配置应用逻辑统一迁移到 BaseAICharacter 时。
+func _apply_character_config() -> void:
+	if character_config == null:
+		push_warning("VTuber 缺少角色配置 Resource，使用空提示词和默认模型")
+		return
+	system_prompt = character_config.default_system_prompt
+	if character_config.dialogue_provider != "":
+		set("current_provider", character_config.dialogue_provider)
+	if character_config.dialogue_model != "":
+		set("current_model", character_config.dialogue_model)
 
 
 ## 从外部 UI 提交用户或弹幕文本。

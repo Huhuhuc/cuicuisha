@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="GiftTypeResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://script/livestream/resources/GiftTypeResource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+gift_id = "gift_box"
+display_name = "超级礼盒"
+icon_path = "res://assets/livestream/gift.svg"
+price = 200
+affection = 50

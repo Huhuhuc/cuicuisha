@@ -26,5 +26,3 @@ anchor_mode = 0
 
 [node name="Vtuber" parent="." unique_id=2015654448 instance=ExtResource("1_plm0i")]
 position = Vector2(592, 179)
-config_path = "res://config/vtuber.cfg"
-current_provider = "deepseek"

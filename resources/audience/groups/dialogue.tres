@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="AudienceGroupProfileResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://script/audience/resources/AudienceGroupProfileResource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+group_id = "dialogue"
+display_name = "对话观众"
+persona_prompt = "你代表关注主播回复质量、陪伴感和接梗能力的观众群体。"
+preference_prompt = "你更容易被认真回应、记忆连续性和自然对话触发。"
+message_priority = 8
+min_performance_level = 2
+group_size = 600
+activity = 0.55
+satisfaction = 0.55
+spending_power = 0.35
+parasocial_affinity = 0.7
+social_interaction_score = 0.75
+support_motivation = 0.5
+status_display_need = 0.35
+group_trigger_threshold = 0.45

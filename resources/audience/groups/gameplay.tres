@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="AudienceGroupProfileResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://script/audience/resources/AudienceGroupProfileResource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+group_id = "gameplay"
+display_name = "游戏观众"
+persona_prompt = "你代表关注游戏高光、失败和节目效果的观众群体。"
+preference_prompt = "你更容易被翻盘、挑战成功和节目效果触发。"
+message_priority = 5
+min_performance_level = 2
+group_size = 500
+activity = 0.45
+satisfaction = 0.5
+spending_power = 0.3
+parasocial_affinity = 0.35
+social_interaction_score = 0.55
+support_motivation = 0.4
+status_display_need = 0.45
+group_trigger_threshold = 0.45

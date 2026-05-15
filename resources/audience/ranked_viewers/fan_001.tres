@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="RankedViewerProfileResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://script/audience/resources/RankedViewerProfileResource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+viewer_id = "fan_001"
+display_name = "单推老哥"
+persona_prompt = "你是一个嘴硬但很护主播的老粉。"
+speech_style = "短句，偶尔吐槽，打赏时会假装不在意。"
+relationship_to_anchor = "你从早期就关注主播，习惯在主播疲惫时支持她。"
+memory_summary = "主播上次认真感谢了你的支持。"
+message_priority = 15
+min_performance_level = 4
+income_level = "comfortable"
+disposable_budget = 800
+session_budget = 800
+monthly_spend_limit = 2000
+base_tip_unit = 10
+preferred_gift_ids = Array[String](["heart", "star", "gift_box"])
+max_single_sc = 200
+risk_tolerance = 0.55
+impulse = 0.45
+value_sensitivity = 0.35
+perceived_control = 0.8
+visibility_reward = 0.6
+status_display_need = 0.45
+support_motivation = 0.65
+trigger_threshold = 0.45

@@ -2,9 +2,9 @@ class_name LiveStream
 extends Control
 
 ## 直播主场景控制器。
-## 负责弹幕事件分发、UI 渲染编排和 VTuber 交互。
+## 负责观众事件分发、UI 渲染编排和 VTuber 交互。
 ##
-## 弹幕事件流：BarrageSource → _on_barrage_received → 按类型分发渲染 + 入队 LLM
+## 观众事件流：AudienceEventHub → _on_audience_event_received → 按类型分发渲染 + 入队 LLM
 ## LLM 请求流：_enqueue_llm → 优先级排序 → _try_send_next_llm_message → VTuber 回调解锁队列
 ##
 ## 删除条件：当直播场景架构拆分为独立子系统（弹幕、礼物、LLM 队列）时。
@@ -21,10 +21,12 @@ extends Control
 @onready var line_edit: LineEdit = %输入框
 @onready var send_button: Button = %发送按钮
 @onready var gift_button: Button = %送礼按钮
-@onready var barrage: BarrageHub = %Barrage
+@onready var audience_events: AudienceEventHub = %观众事件
 @onready var vtuber: Node = %虚拟主播
 
-# 礼物类型配置，从 config/gift_types.cfg 加载
+@export var gift_catalog: GiftCatalogResource
+
+# 礼物类型配置，从 GiftCatalogResource 加载。
 var gift_types: Dictionary = {}
 
 var affection_points: int = 0
@@ -33,55 +35,43 @@ var _llm_busy: bool = false
 var _message_queue: Array[Dictionary] = []
 
 
-## 初始化场景：加载礼物配置、绑定 VTuber 信号、连接 UI 信号、启动弹幕域。
+## 初始化场景：加载礼物配置、校验 VTuber 节点、连接 UI 信号。
 ## 删除条件：当初始化逻辑拆分为独立的生命周期管理器时。
 func _ready() -> void:
-	_load_gift_config()
+	_load_gift_catalog()
 	_init_vtuber()
 	_connect_signals()
 	_update_ui()
-	barrage.start()
 
 
-## 退出时停止弹幕域。
-## [param what] 通知类型常量。
-## 删除条件：当弹幕域生命周期由场景树自动管理时。
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_PREDELETE and barrage != null:
-		barrage.stop()
-
-
-## 绑定 VTuber 节点的表现完成和错误信号。
+## 校验 VTuber 节点存在；表现完成和错误信号由场景连接。
 ## 删除条件：当 VTuber 信号绑定移至场景编辑器完成时。
 func _init_vtuber() -> void:
-	if vtuber.has_signal("presentation_completed"):
-		vtuber.presentation_completed.connect(_on_vtuber_presentation_completed)
-	if vtuber.has_signal("response_error"):
-		vtuber.response_error.connect(_on_vtuber_response_error)
+	if vtuber == null:
+		push_warning("LiveStream 缺少虚拟主播节点")
+		return
+	if not vtuber.presentation_completed.is_connected(_on_vtuber_presentation_completed):
+		push_warning("LiveStream: presentation_completed 信号未连接")
+	if not vtuber.response_error.is_connected(_on_vtuber_response_error):
+		push_warning("LiveStream: response_error 信号未连接")
 
 
-## 连接 UI 按钮和弹幕源的信号。
+## 连接 UI 按钮的信号。
 ## 删除条件：当信号连接移至场景编辑器完成时。
 func _connect_signals() -> void:
 	send_button.pressed.connect(_on_send_button_pressed)
 	gift_button.pressed.connect(_on_gift_button_pressed)
 	line_edit.text_submitted.connect(_on_line_edit_text_submitted)
-	barrage.barrage_received.connect(_on_barrage_received)
 
 
-## 从配置文件加载礼物类型定义。
-## 配置格式见 config/gift_types.cfg，每个礼物一个 section。
-## 删除条件：当礼物配置改为 Resource 方案时。
-func _load_gift_config() -> void:
-	var config := ConfigFile.new()
-	config.load("res://config/gift_types.cfg")
-	for section in config.get_sections():
-		gift_types[section] = {
-			"name": config.get_value(section, "name"),
-			"icon": config.get_value(section, "icon"),
-			"price": config.get_value(section, "price"),
-			"affection": config.get_value(section, "affection"),
-		}
+## 从 Resource 加载礼物类型定义。
+## 删除条件：当礼物配置迁移到专用内容数据库时。
+func _load_gift_catalog() -> void:
+	gift_types.clear()
+	if gift_catalog == null:
+		push_warning("LiveStream 缺少礼物目录资源")
+		return
+	gift_types = gift_catalog.to_dictionary()
 
 
 ## 刷新顶部信息栏和好感度显示。
@@ -92,13 +82,13 @@ func _update_ui() -> void:
 	affection_label.text = "好感度: %d" % affection_points
 
 
-## 弹幕事件分发入口。根据 metadata.type 分流到对应的渲染和入队逻辑。
-## 只有 core_viewer 和 player 会触发主播 LLM。
+## 观众事件分发入口。根据 metadata.type 分流到对应的渲染和入队逻辑。
+## 只有 player 和显式 anchor_trigger 的观众事件会触发主播 LLM。
 ## [param user] 发送者名称。
-## [param text] 弹幕文本。
-## [param metadata] 弹幕元数据，至少包含 type 字段。
+## [param text] 事件文本。
+## [param metadata] 事件元数据，至少包含 type 字段。
 ## 删除条件：当事件分发改为 EventBus 模式时。
-func _on_barrage_received(user: String, text: String, metadata: Dictionary) -> void:
+func _on_audience_event_received(user: String, text: String, metadata: Dictionary) -> void:
 	var event_type := str(metadata.get("type", "normal"))
 	match event_type:
 		"sc":
@@ -108,17 +98,25 @@ func _on_barrage_received(user: String, text: String, metadata: Dictionary) -> v
 			_add_affection(int(float(metadata.get("amount", 0)) / 10.0))
 		"gift":
 			_render_gift(user, str(metadata.get("gift_id", text)))
+			if not text.strip_edges().is_empty():
+				_render_chat_line(user, text, Color(1.0, 0.5, 0.9))
+				_spawn_danmaku(text, Color(1.0, 0.5, 0.9))
+		"follow":
+			_render_chat_line(user, "关注了直播间", Color(0.55, 1.0, 0.75))
+			_spawn_danmaku("%s 关注了直播间" % user, Color(0.55, 1.0, 0.75))
 		"player":
 			_render_chat_line(user, text, Color.CYAN)
 			_spawn_danmaku(text, Color.CYAN)
 			_enqueue_llm(user, text, int(metadata.get("priority", 30)))
+			return  # player 消息直接入队，无需 anchor_trigger 判断
 		"core_viewer":
 			_render_chat_line(user, text, Color(0.65, 0.95, 1.0))
 			_spawn_danmaku(text, Color(0.65, 0.95, 1.0))
-			_enqueue_llm(user, text, int(metadata.get("priority", 10)))
 		_:
 			_render_chat_line(user, text, Color.WHITE)
 			_spawn_danmaku(text, Color.WHITE)
+	if bool(metadata.get("anchor_trigger", false)):
+		_enqueue_llm(user, text, int(metadata.get("anchor_priority", metadata.get("priority", 10))))
 
 
 ## 渲染右侧弹幕列表中的一行消息，并自动滚动到底部。
@@ -160,18 +158,21 @@ func _render_sc(user: String, text: String, amount: int) -> void:
 ## 渲染礼物特效并更新好感度。
 ## 礼物动画由 GiftEffect 组件自包含管理，无需手动清理。
 ## [param user] 赠送者名称
-## [param gift_id] 礼物 ID，对应 config/gift_types.cfg 中的 section
+## [param gift_id] 礼物 ID，对应 GiftCatalogResource 中的资源
 ## 删除条件：当礼物渲染由专用管理器统一调度时。
 func _render_gift(user: String, gift_id: String) -> void:
 	if not gift_types.has(gift_id):
 		gift_id = "heart"
-	var gift: Dictionary = gift_types[gift_id]
-	_add_affection(int(gift.affection))
-	_render_chat_line(user, "赠送了%s" % str(gift.name), Color(1.0, 0.5, 0.9))
+	if not gift_types.has(gift_id):
+		push_warning("LiveStream: 兜底礼物 heart 不存在于 gift_catalog 中")
+		return
+	var gift: GiftTypeResource = gift_types[gift_id]
+	_add_affection(gift.affection)
+	_render_chat_line(user, "赠送了%s" % gift.display_name, Color(1.0, 0.5, 0.9))
 
 	var effect: GiftEffect = preload("res://scene/GiftEffect.tscn").instantiate()
 	barrage_overlay.add_child(effect)
-	effect.setup(str(gift.icon), int(gift.price), barrage_overlay.size)
+	effect.setup(gift.icon_path, gift.price, barrage_overlay.size)
 
 
 ## 累加好感度，clamp 到 [0, 100]。
@@ -223,8 +224,8 @@ func _try_send_next_llm_message() -> void:
 func _on_vtuber_presentation_completed(full_text: String) -> void:
 	_llm_busy = false
 	_show_anchor_text(full_text)
-	if barrage != null:
-		barrage.notify_anchor_reply(full_text)
+	if audience_events != null:
+		audience_events.notify_anchor_reply(full_text)
 	_try_send_next_llm_message()
 
 
@@ -268,12 +269,15 @@ func _submit_player_message(raw_text: String) -> void:
 	if text.is_empty():
 		return
 	line_edit.clear()
-	_on_barrage_received("我", text, {"type": "player", "priority": 30})
+	_on_audience_event_received("我", text, {"type": "player", "priority": 30})
 
 
 ## 送礼按钮回调：随机选择一种礼物类型触发。
 ## 删除条件：当礼物按钮由独立输入组件处理时。
 func _on_gift_button_pressed() -> void:
 	var keys := gift_types.keys()
+	if keys.is_empty():
+		push_warning("没有可用礼物资源")
+		return
 	var gift_id: String = keys.pick_random()
-	_on_barrage_received("我", gift_id, {"type": "gift", "gift_id": gift_id})
+	_on_audience_event_received("我", "", {"type": "gift", "gift_id": gift_id})

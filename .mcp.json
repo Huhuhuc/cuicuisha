@@ -1,6 +1,7 @@
 {
   "mcpServers": {
     "godot": {
+      "type": "streamable-http",
       "url": "http://localhost:9080/mcp"
     }
   }

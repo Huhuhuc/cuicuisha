@@ -13,9 +13,7 @@ signal expression_started(expression_id: String)
 
 const DEFAULT_CONTROL_SYSTEM_PROMPT: String = "你是一个虚拟主播的表情与动作控制专家。根据角色正在说的话调用工具控制表情和动作。必须优先调用 set_expression 选择一个表情；可按需调用 set_motion 和 set_parameters；回复只需调用工具，不需要输出其他文本。"
 
-## 配置文件路径，可在 Inspector 中设置。
-@export_file_path("*.cfg")
-var config_path: String = "res://config/vtuber.cfg"
+@export var character_config: VtuberCharacterConfigResource
 
 var _model: GDCubismUserModel
 var _llm: LLMConnect
@@ -43,18 +41,7 @@ func _on_cubism_init(model: GDCubismUserModel) -> void:
 	_model = model
 	_llm = Engine.get_main_loop().root.get_node("/root/LLM")
 
-	# 读取控制模型配置
-	var config := ConfigFile.new()
-	var err: int = config.load(config_path)
-	if err != OK:
-		push_warning("[Live2DController] 控制配置加载失败: %s (%s)" % [config_path, error_string(err)])
-	_provider = config.get_value("control_model", "provider", "")
-	_model_name = config.get_value("control_model", "model", "")
-	_context_rounds = int(config.get_value("control_model", "context_rounds", 2))
-	_system_prompt = config.get_value("control_prompt", "system_prompt", "")
-	if _system_prompt.strip_edges() == "":
-		_system_prompt = DEFAULT_CONTROL_SYSTEM_PROMPT
-		push_warning("[Live2DController] control_prompt.system_prompt 为空，使用内置默认控制提示词")
+	_apply_character_config()
 
 	# 注册工具
 	_tools.clear()
@@ -63,6 +50,26 @@ func _on_cubism_init(model: GDCubismUserModel) -> void:
 	_tools.append(SetParametersTool.new(model))
 
 	_initialized = true
+
+
+## 应用角色配置 Resource 到控制参数（Provider、模型、上下文轮数、提示词）。
+## 配置缺失或提示词为空时使用内置默认控制提示词。
+## 删除条件：当控制配置应用逻辑与 VtuberCharacter 合并或迁移到统一配置管理器时。
+func _apply_character_config() -> void:
+	_provider = ""
+	_model_name = ""
+	_context_rounds = 2
+	_system_prompt = ""
+	if character_config != null:
+		_provider = character_config.control_provider
+		_model_name = character_config.control_model
+		_context_rounds = character_config.context_rounds
+		_system_prompt = character_config.control_system_prompt
+	else:
+		push_warning("[Live2DController] 缺少角色配置 Resource，使用默认控制提示词")
+	if _system_prompt.strip_edges() == "":
+		_system_prompt = DEFAULT_CONTROL_SYSTEM_PROMPT
+		push_warning("[Live2DController] control_prompt.system_prompt 为空，使用内置默认控制提示词")
 
 
 ## 模型卸载时触发，清理请求和工具。
