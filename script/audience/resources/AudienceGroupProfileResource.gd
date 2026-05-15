@@ -15,44 +15,58 @@ const DEFAULT_TRIGGER_THRESHOLD: float = 0.45
 ## 群体偏好描述，用于 LLM 上下文生成。
 @export_multiline var preference_prompt: String = ""
 ## 群体消息在队列中的优先级，范围 0-100，越高越优先。
+## AnchorRuntime 按降序处理，群体默认 [code]5[/code]（低优先级），玩家消息固定 [code]30[/code]。
 @export_range(0, 100, 1) var message_priority: int = 5
 ## 触发该群体所需的最低演出等级，范围 1-5。
+## 对应 config/model_setting.cfg 中模型的 performance_level，由 [method AudienceModelSelector.apply_to_character] 选最低满足的模型。
 @export_range(1, 5, 1) var min_performance_level: int = 1
 
 @export_group("Audience State")
 ## 群体当前人数。
 @export var group_size: int = 0
 ## 群体活跃度，范围 0.0-1.0，越高表示越活跃。
+## 分档——[code]>= 0.7[/code] active、[code]>= 0.35[/code] normal、其余 quiet（由 [method _activity_to_state] 生成标签）。
 @export_range(0.0, 1.0, 0.01) var activity: float = 0.0
 ## 群体满意度，范围 0.0-1.0，影响情绪标签生成。
+## 分档——[code]>= 0.75[/code] excited、[code]>= 0.55[/code] positive、[code]>= 0.35[/code] neutral、其余 negative（由 [method _satisfaction_to_mood] 生成标签）。
 @export_range(0.0, 1.0, 0.01) var satisfaction: float = 0.0
 ## 群体消费能力，范围 0.0-1.0，影响预算标签生成。
+## 分档——[code]>= 0.7[/code] high_spending_group、[code]>= 0.35[/code] normal_spending_group、其余 low_spending_group（由 [method _spending_to_budget_label] 生成标签）。
 @export_range(0.0, 1.0, 0.01) var spending_power: float = 0.0
 ## 群体对主播的拟社会亲密度，范围 0.0-1.0。
 @export_range(0.0, 1.0, 0.01) var parasocial_affinity: float = 0.0
 ## 群体社交互动得分，范围 0.0-1.0，参与触发评分计算。
+## 直接作为触发评分公式中 social_interaction_weight 对应的输入值。
 @export_range(0.0, 1.0, 0.01) var social_interaction_score: float = 0.0
 ## 群体支持动机强度，范围 0.0-1.0。
 @export_range(0.0, 1.0, 0.01) var support_motivation: float = 0.0
 ## 群体身份展示需求，范围 0.0-1.0。
 @export_range(0.0, 1.0, 0.01) var status_display_need: float = 0.0
 ## 关注意图缓存值，范围 0.0-1.0，由系统动态更新。
+## 缓存群体整体的关注意图强度，用于决定是否生成关注事件。
 @export_range(0.0, 1.0, 0.01) var follow_intent_cache: float = 0.0
 ## 送礼意图缓存值，范围 0.0-1.0，由系统动态更新。
+## 缓存群体整体的送礼意图强度，用于决定是否生成礼物事件。
 @export_range(0.0, 1.0, 0.01) var gift_intent_cache: float = 0.0
 ## 群体触发 LLM 的最低阈值分数，范围 0.0-1.0。
+## 默认 [constant DEFAULT_TRIGGER_THRESHOLD] [code]0.45[/code]，触发分数由 [method calculate_trigger_score] 计算。
 @export_range(0.0, 1.0, 0.01) var group_trigger_threshold: float = DEFAULT_TRIGGER_THRESHOLD
 
 @export_group("Trigger Weights")
 ## 事件匹配权重，范围 0.0-1.0，衡量事件与群体的相关程度。
+## 默认 [code]0.30[/code]，在触发评分公式中权重最高，衡量事件与群体偏好的匹配度。
 @export_range(0.0, 1.0, 0.01) var event_match_weight: float = 0.30
 ## 事件强度权重，范围 0.0-1.0，衡量事件的激烈程度。
+## 默认 [code]0.25[/code]，第二高权重，事件越激烈越容易触发群体反应。
 @export_range(0.0, 1.0, 0.01) var event_intensity_weight: float = 0.25
 ## 满意度变化权重，范围 0.0-1.0，衡量满意度波动的幅度。
+## 默认 [code]0.15[/code]，满意度突变越大越容易触发群体反应。
 @export_range(0.0, 1.0, 0.01) var satisfaction_delta_weight: float = 0.15
 ## 社交互动权重，范围 0.0-1.0，参与触发评分计算。
+## 默认 [code]0.15[/code]，与 [member social_interaction_score] 相乘。
 @export_range(0.0, 1.0, 0.01) var social_interaction_weight: float = 0.15
 ## 热度压力权重，范围 0.0-1.0，反映直播间热度对群体的推动力。
+## 默认 [code]0.15[/code]，直播间热度越高，群体越容易被推动产生反应。
 @export_range(0.0, 1.0, 0.01) var heat_pressure_weight: float = 0.15
 
 

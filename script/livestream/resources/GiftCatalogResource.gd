@@ -5,6 +5,8 @@ class_name GiftCatalogResource
 extends Resource
 
 ## 礼物类型列表，每个元素为一个 GiftTypeResource。
+## 增删方式：在 Inspector 中直接编辑数组元素，或创建新的 GiftTypeResource [code].tres[/code] 文件后拖入。
+## 查找方式：通过 [method get_gift] 按 [code]gift_id[/code] 查找，或通过 [method to_dictionary] 获取全量字典。
 @export var gifts: Array[GiftTypeResource] = []
 
 
