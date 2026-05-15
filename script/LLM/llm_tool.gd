@@ -36,6 +36,9 @@ var description: String = ""
 ## 参数的 JSON Schema 定义。
 var parameters: Dictionary = {}
 
+## 是否请求 Provider 使用严格工具参数校验。
+var strict: bool = false
+
 
 ## 执行工具调用。子类必须重写此方法。
 ## [param args] LLM 传入的参数字典。
@@ -50,7 +53,7 @@ func execute(_args: Dictionary) -> String:
 ## 返回包含 type 和 function 两个键的字典。
 ## 删除条件：当工具序列化格式不再采用 OpenAI 标准时。
 func to_dict() -> Dictionary:
-	return {
+	var tool_dict := {
 		"type": "function",
 		"function": {
 			"name": name,
@@ -58,4 +61,6 @@ func to_dict() -> Dictionary:
 			"parameters": parameters,
 		}
 	}
-
+	if strict:
+		tool_dict["function"]["strict"] = true
+	return tool_dict

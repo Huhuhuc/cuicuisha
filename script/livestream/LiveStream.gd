@@ -2,10 +2,9 @@ class_name LiveStream
 extends Control
 
 ## 直播主场景控制器。
-## 负责观众事件分发、UI 渲染编排和 VTuber 交互。
+## 负责直播 UI 渲染和玩家输入事件发布。
 ##
-## 观众事件流：AudienceEventHub → _on_audience_event_received → 按类型分发渲染 + 入队 LLM
-## LLM 请求流：_enqueue_llm → 优先级排序 → _try_send_next_llm_message → VTuber 回调解锁队列
+## 观众事件流：AudienceEventHub → _on_audience_event_received → 按类型分发渲染。
 ##
 ## 删除条件：当直播场景架构拆分为独立子系统（弹幕、礼物、LLM 队列）时。
 
@@ -22,7 +21,6 @@ extends Control
 @onready var send_button: Button = %发送按钮
 @onready var gift_button: Button = %送礼按钮
 @onready var audience_events: AudienceEventHub = %观众事件
-@onready var vtuber: Node = %虚拟主播
 
 @export var gift_catalog: GiftCatalogResource
 
@@ -30,30 +28,14 @@ extends Control
 var gift_types: Dictionary = {}
 
 var affection_points: int = 0
-var _llm_busy: bool = false
-# 按优先级降序排列的 LLM 请求队列，串行消费
-var _message_queue: Array[Dictionary] = []
 
 
 ## 初始化场景：加载礼物配置、校验 VTuber 节点、连接 UI 信号。
 ## 删除条件：当初始化逻辑拆分为独立的生命周期管理器时。
 func _ready() -> void:
 	_load_gift_catalog()
-	_init_vtuber()
 	_connect_signals()
 	_update_ui()
-
-
-## 校验 VTuber 节点存在；表现完成和错误信号由场景连接。
-## 删除条件：当 VTuber 信号绑定移至场景编辑器完成时。
-func _init_vtuber() -> void:
-	if vtuber == null:
-		push_warning("LiveStream 缺少虚拟主播节点")
-		return
-	if not vtuber.presentation_completed.is_connected(_on_vtuber_presentation_completed):
-		push_warning("LiveStream: presentation_completed 信号未连接")
-	if not vtuber.response_error.is_connected(_on_vtuber_response_error):
-		push_warning("LiveStream: response_error 信号未连接")
 
 
 ## 连接 UI 按钮的信号。
@@ -82,8 +64,7 @@ func _update_ui() -> void:
 	affection_label.text = "好感度: %d" % affection_points
 
 
-## 观众事件分发入口。根据 metadata.type 分流到对应的渲染和入队逻辑。
-## 只有 player 和显式 anchor_trigger 的观众事件会触发主播 LLM。
+## 观众事件渲染入口。根据 metadata.type 分流到对应的 UI 呈现。
 ## [param user] 发送者名称。
 ## [param text] 事件文本。
 ## [param metadata] 事件元数据，至少包含 type 字段。
@@ -107,16 +88,12 @@ func _on_audience_event_received(user: String, text: String, metadata: Dictionar
 		"player":
 			_render_chat_line(user, text, Color.CYAN)
 			_spawn_danmaku(text, Color.CYAN)
-			_enqueue_llm(user, text, int(metadata.get("priority", 30)))
-			return  # player 消息直接入队，无需 anchor_trigger 判断
 		"core_viewer":
 			_render_chat_line(user, text, Color(0.65, 0.95, 1.0))
 			_spawn_danmaku(text, Color(0.65, 0.95, 1.0))
 		_:
 			_render_chat_line(user, text, Color.WHITE)
 			_spawn_danmaku(text, Color.WHITE)
-	if bool(metadata.get("anchor_trigger", false)):
-		_enqueue_llm(user, text, int(metadata.get("anchor_priority", metadata.get("priority", 10))))
 
 
 ## 渲染右侧弹幕列表中的一行消息，并自动滚动到底部。
@@ -183,59 +160,16 @@ func _add_affection(points: int) -> void:
 	_update_ui()
 
 
-## 将消息入队 LLM 请求队列，按优先级降序排列后尝试发送。
-## 队列保证同时只有一个 LLM 请求在执行，避免弹幕并发覆盖活跃回复。
-## [param user] 发送者名称
-## [param text] 消息内容
-## [param priority] 优先级（越大越优先）
-## 删除条件：当 LLM 请求队列独立为专用组件时。
-func _enqueue_llm(user: String, text: String, priority: int) -> void:
-	_message_queue.append({
-		"user": user,
-		"text": text,
-		"priority": priority
-	})
-	_message_queue.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return int(a.priority) > int(b.priority)
-	)
-	_try_send_next_llm_message()
+## 主播字幕更新回调。
+## [param text] 字幕文本
+func _on_anchor_subtitle_changed(text: String) -> void:
+	_show_anchor_text(text)
 
 
-## 尝试发送队列中优先级最高的消息。
-## 当 _llm_busy 为 true 时跳过，由 VTuber 回调解锁后再触发。
-## 删除条件：当 LLM 请求队列独立为专用组件时。
-func _try_send_next_llm_message() -> void:
-	if _llm_busy or _message_queue.is_empty():
-		return
-	var item: Dictionary = _message_queue.pop_front()
-	_llm_busy = true
-	subtitle_area.text = "响应中...."
-	var content := "%s: %s" % [str(item.user), str(item.text)]
-	# 优先使用两阶段管线接口，回退到基础接口
-	if vtuber.has_method("submit_chat_message"):
-		vtuber.submit_chat_message(content, int(item.priority))
-	else:
-		vtuber.send_message(content, int(item.priority))
-
-
-## VTuber 表现完成回调：解锁队列、显示字幕、处理下一条消息。
-## [param full_text] VTuber 的完整回复文本
-## 删除条件：当 VTuber 回调机制改为信号总线模式时。
-func _on_vtuber_presentation_completed(full_text: String) -> void:
-	_llm_busy = false
-	_show_anchor_text(full_text)
-	if audience_events != null:
-		audience_events.notify_anchor_reply(full_text)
-	_try_send_next_llm_message()
-
-
-## VTuber 响应错误回调：解锁队列、显示错误信息。
+## 主播响应错误回调：显示错误信息。
 ## [param msg] 错误描述
-## 删除条件：当错误处理改为全局 ErrorHandler 组件时。
-func _on_vtuber_response_error(msg: String) -> void:
-	_llm_busy = false
+func _on_anchor_subtitle_error(msg: String) -> void:
 	subtitle_area.text = "响应异常: %s" % msg
-	_try_send_next_llm_message()
 
 
 ## 字幕区淡入动画。
@@ -269,7 +203,7 @@ func _submit_player_message(raw_text: String) -> void:
 	if text.is_empty():
 		return
 	line_edit.clear()
-	_on_audience_event_received("我", text, {"type": "player", "priority": 30})
+	audience_events.publish_event("我", text, {"type": "player", "priority": 30})
 
 
 ## 送礼按钮回调：随机选择一种礼物类型触发。
@@ -280,4 +214,4 @@ func _on_gift_button_pressed() -> void:
 		push_warning("没有可用礼物资源")
 		return
 	var gift_id: String = keys.pick_random()
-	_on_audience_event_received("我", "", {"type": "gift", "gift_id": gift_id})
+	audience_events.publish_event("我", "", {"type": "gift", "gift_id": gift_id})

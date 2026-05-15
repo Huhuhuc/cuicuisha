@@ -1,8 +1,6 @@
 [gd_scene format=3 uid="uid://cy5o8gh0v0yl6"]
 
-[ext_resource type="Script" uid="uid://b8n4osp6ohldc" path="res://script/vtuber/VtuberCharacter.gd" id="1_57t8n"]
 [ext_resource type="Script" uid="uid://b1hibcxjn5yne" path="res://script/vtuber/Live2DController.gd" id="2_vci4u"]
-[ext_resource type="Resource" path="res://resources/vtuber/default_vtuber_config.tres" id="3_vtuber_config"]
 
 [node name="Vtuber" type="Control" unique_id=2015654448]
 clip_contents = true
@@ -12,9 +10,6 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-script = ExtResource("1_57t8n")
-character_config = ExtResource("3_vtuber_config")
-fake_stream_chars_per_second = 20.0
 
 [node name="GDCubismUserModel" type="GDCubismUserModel" parent="." unique_id=1936184614]
 assets = "res://assets/model3/mao_pro.model3.json"
@@ -191,9 +186,7 @@ scale = Vector2(0.1, 0.1)
 
 [node name="Live2dController" type="GDCubismEffectCustom" parent="GDCubismUserModel" unique_id=969826744]
 script = ExtResource("2_vci4u")
-character_config = ExtResource("3_vtuber_config")
 
-[connection signal="chunk_received" from="." to="." method="_on_chunk_received"]
 [connection signal="cubism_epilogue" from="GDCubismUserModel/Live2dController" to="GDCubismUserModel/Live2dController" method="_on_cubism_epilogue"]
 [connection signal="cubism_init" from="GDCubismUserModel/Live2dController" to="GDCubismUserModel/Live2dController" method="_on_cubism_init"]
 [connection signal="cubism_process" from="GDCubismUserModel/Live2dController" to="GDCubismUserModel/Live2dController" method="_on_cubism_process"]

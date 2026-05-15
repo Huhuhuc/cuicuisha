@@ -12,6 +12,9 @@ const COVERED_SCRIPTS: Array[String] = [
 	"res://script/audience/resources/AudienceGroupProfileResource.gd",
 	"res://script/audience/resources/AudienceSessionConfigResource.gd",
 	"res://script/audience/resources/RankedViewerProfileResource.gd",
+	"res://script/audience/tools/SubmitAudienceGroupReactionTool.gd",
+	"res://script/audience/tools/SubmitRankedViewerActionTool.gd",
+	"res://script/audience/ranked_viewers/RankedViewerAction.gd",
 	"res://script/audience/ranked_viewers/RankedViewerCharacter.gd",
 	"res://script/audience/ranked_viewers/RankedViewerManager.gd",
 	"res://script/audience/AudienceDirector.gd",
@@ -21,13 +24,10 @@ const COVERED_SCRIPTS: Array[String] = [
 class FakeLiveStream:
 	extends LiveStream
 
-	var enqueued: Array[Dictionary] = []
-
-	func _enqueue_llm(user: String, text: String, priority: int) -> void:
-		enqueued.append({"user": user, "text": text, "priority": priority})
+	var rendered: Array[Dictionary] = []
 
 	func _render_chat_line(_user: String, _text: String, _color: Color) -> void:
-		pass
+		rendered.append({"user": _user, "text": _text})
 
 	func _spawn_danmaku(_text: String, _color: Color) -> void:
 		pass
@@ -80,7 +80,7 @@ func test_audience_event_result_does_not_set_anchor_trigger_directly() -> void:
 	assert_false(normal.metadata.get("anchor_trigger", false))
 
 
-func test_audience_group_character_parses_json_response_without_anchor_trigger() -> void:
+func test_audience_group_character_emits_tool_result_without_anchor_trigger() -> void:
 	var character := AudienceGroupCharacter.new()
 	character.system_prompt = "system"
 	character._append_history_message(LLMMessage.new("system", "system"))
@@ -89,7 +89,16 @@ func test_audience_group_character_parses_json_response_without_anchor_trigger()
 	add_child_autoqfree(character)
 	watch_signals(character)
 
-	character._on_complete('{"reaction_type":"chat","mood":"excited","activity":"high","sample_messages":["这个动作好可爱"],"representative_question":"","reason":"Live2D 表现很好"}', "stop", {})
+	var tool := SubmitAudienceGroupReactionTool.new(character.display_name, character.group_id, Callable(character, "_on_group_tool_result"))
+	tool.execute({
+		"reaction_type": "chat",
+		"mood": "excited",
+		"activity": "high",
+		"sample_messages": ["这个动作好可爱", "表情也跟上了"],
+		"representative_question": "",
+		"reason": "Live2D 表现很好",
+	})
+	character._on_complete("", "tool_calls", {})
 
 	assert_signal_emitted(character, "audience_result_ready")
 	var params: Array = get_signal_parameters(character, "audience_result_ready", 0)
@@ -99,7 +108,7 @@ func test_audience_group_character_parses_json_response_without_anchor_trigger()
 	assert_false(result.metadata.get("anchor_trigger", false))
 
 
-func test_ranked_viewer_character_updates_memory_and_emits_intent_only() -> void:
+func test_ranked_viewer_character_updates_memory_from_tool_action_and_emits_intent_only() -> void:
 	var character := RankedViewerCharacter.new()
 	character.system_prompt = "system"
 	character._append_history_message(LLMMessage.new("system", "system"))
@@ -109,7 +118,17 @@ func test_ranked_viewer_character_updates_memory_and_emits_intent_only() -> void
 	add_child_autoqfree(character)
 	watch_signals(character)
 
-	character._on_complete('{"action_type":"message","message":"主播辛苦了","gift_id":"","amount_intent":0,"sc_speech_act":"expressive","memory_update":"主播很认真","reason":"支持"}', "stop", {})
+	var tool := SubmitRankedViewerActionTool.new(Callable(character, "_on_ranked_viewer_tool_action"))
+	tool.execute({
+		"action_type": "message",
+		"message": "主播辛苦了",
+		"gift_id": "",
+		"amount_intent": 0,
+		"sc_speech_act": "expressive",
+		"memory_update": "主播很认真",
+		"reason": "支持",
+	})
+	character._on_complete("", "tool_calls", {})
 
 	assert_signal_emitted(character, "audience_result_ready")
 	var params: Array = get_signal_parameters(character, "audience_result_ready", 0)
@@ -118,6 +137,67 @@ func test_ranked_viewer_character_updates_memory_and_emits_intent_only() -> void
 	assert_false(result.metadata.get("anchor_trigger", false))
 	assert_eq(result.priority, 15)
 	assert_eq(character.memory_summary, "主播很认真")
+
+
+func test_audience_tools_reject_empty_outputs() -> void:
+	var group_results: Array[AudienceEventResult] = []
+	var group_callback := func(result: AudienceEventResult) -> void:
+		group_results.append(result)
+	var group_tool := SubmitAudienceGroupReactionTool.new("颜值观众", "appearance", group_callback)
+	var group_message := group_tool.execute({
+		"reaction_type": "chat",
+		"mood": "neutral",
+		"activity": "normal",
+		"sample_messages": ["只有一条"],
+		"representative_question": "",
+		"reason": "",
+	})
+	assert_string_contains(group_message, "sample_messages")
+	assert_true(group_results.is_empty())
+
+	var action_results: Array[RankedViewerAction] = []
+	var action_callback := func(action: RankedViewerAction) -> void:
+		action_results.append(action)
+	var ranked_tool := SubmitRankedViewerActionTool.new(action_callback)
+	var action_message := ranked_tool.execute({
+		"action_type": "message",
+		"message": "",
+		"gift_id": "",
+		"amount_intent": 0,
+		"sc_speech_act": "expressive",
+		"memory_update": "",
+		"reason": "",
+	})
+	assert_string_contains(action_message, "消息不能为空")
+	assert_true(action_results.is_empty())
+
+
+func test_audience_group_prompt_requires_tool_and_multiple_messages() -> void:
+	var character: AudienceGroupCharacter = autofree(AudienceGroupCharacter.new())
+	character.persona_prompt = "你代表颜值观众。"
+	character.preference_prompt = "你关注动作和表情。"
+
+	var prompt := character._build_system_prompt()
+
+	assert_string_contains(prompt, "submit_audience_group_reaction")
+	assert_string_contains(prompt, "2-5 条")
+	assert_string_contains(prompt, "禁止输出普通文本")
+	assert_string_contains(prompt, "非空短弹幕")
+
+
+func test_ranked_viewer_prompt_requires_tool_and_none_action() -> void:
+	var character: RankedViewerCharacter = autofree(RankedViewerCharacter.new())
+	character.persona_prompt = "你是榜上观众。"
+	character.speech_style = "短句。"
+	character.relationship_to_anchor = "老粉。"
+	character.memory_summary = "记得主播感谢过你。"
+
+	var prompt := character._build_system_prompt()
+
+	assert_string_contains(prompt, "submit_ranked_viewer_action")
+	assert_string_contains(prompt, "none、message、gift、sc、follow")
+	assert_string_contains(prompt, "必须提交 none")
+	assert_string_contains(prompt, "禁止输出普通文本")
 
 
 func test_group_and_ranked_viewer_managers_load_resource_profiles() -> void:
@@ -171,6 +251,66 @@ func test_audience_director_forwards_results_and_tracks_anchor_context() -> void
 		{"type": "core_viewer", "viewer_id": "fan_001", "viewer_role": "ranked_viewer", "anchor_trigger": true, "anchor_priority": 15, "anchor_reason": "ranked_viewer_message"},
 	])
 	assert_eq(director.active_anchor_context.viewer_id, "fan_001")
+
+
+func test_audience_director_auto_tick_starts_timer_when_enabled() -> void:
+	var director := AudienceDirector.new()
+	director.auto_tick_enabled = true
+	director.initial_tick_delay_seconds = 0.2
+	add_child_autoqfree(director)
+
+	assert_not_null(director._tick_timer)
+	assert_false(director._tick_timer.is_stopped())
+	assert_between(director._tick_timer.time_left, 0.0, 0.2)
+
+
+func test_audience_director_queues_group_sample_messages_as_atmosphere() -> void:
+	var director := AudienceDirector.new()
+	add_child_autoqfree(director)
+	watch_signals(director)
+
+	var result := AudienceEventResult.normal_message("颜值观众", "第一条", "appearance")
+	result.metadata["sample_messages"] = ["第一条", "第二条", "第三条"]
+	director.publish_result(result)
+
+	assert_signal_emit_count(director, "audience_event_ready", 1)
+	var first_params: Array = get_signal_parameters(director, "audience_event_ready", 0)
+	assert_eq(first_params[1], "第一条")
+	assert_eq(first_params[2].type, "normal")
+	assert_false(first_params[2].anchor_trigger)
+	assert_true(first_params[2].atmosphere)
+	assert_eq(director._atmosphere_queue.size(), 2)
+
+	director._publish_next_atmosphere_message()
+	director._publish_next_atmosphere_message()
+
+	assert_signal_emit_count(director, "audience_event_ready", 3)
+	var third_params: Array = get_signal_parameters(director, "audience_event_ready", 2)
+	assert_eq(third_params[1], "第三条")
+	assert_false(third_params[2].anchor_trigger)
+
+
+func test_audience_group_tool_failure_enters_short_backoff_without_locking() -> void:
+	var character := AudienceGroupCharacter.new()
+	character.system_prompt = "system"
+	character._append_history_message(LLMMessage.new("system", "system"))
+	character.tool_failure_backoff_seconds = 0.1
+	add_child_autoqfree(character)
+	watch_signals(character)
+
+	character._on_complete("我只是普通文本", "stop", {})
+
+	assert_eq(character.tool_failure_count, 1)
+	assert_gt(character._tool_failure_backoff_until_msec, Time.get_ticks_msec())
+	assert_null(character._pending_tool_result)
+	assert_signal_emit_count(character, "audience_result_ready", 0)
+
+	character._tool_failure_backoff_until_msec = 0
+	character._on_group_tool_result(AudienceEventResult.normal_message("颜值观众", "恢复发言", "appearance"))
+	character._on_complete("", "tool_calls", {})
+
+	assert_eq(character.tool_failure_count, 0)
+	assert_signal_emitted(character, "audience_result_ready")
 
 
 func test_audience_director_clamps_ranked_viewer_sc_before_publish() -> void:
@@ -292,15 +432,15 @@ func test_audience_event_hub_forwards_director_events_and_anchor_reply() -> void
 	])
 
 
-func test_livestream_only_enqueues_audience_events_with_anchor_trigger() -> void:
+func test_livestream_renders_audience_events_without_anchor_logic() -> void:
 	var stream: FakeLiveStream = autofree(FakeLiveStream.new())
 	stream._on_audience_event_received("群体", "普通弹幕", {"type": "normal"})
 	stream._on_audience_event_received("榜一", "主播辛苦了", {"type": "core_viewer", "anchor_trigger": true, "anchor_priority": 15})
 	stream._on_audience_event_received("榜二", "醒目留言", {"type": "sc", "amount": 50, "anchor_trigger": true, "anchor_priority": 20})
 	stream._on_audience_event_received("榜三", "关注啦", {"type": "follow", "anchor_trigger": false, "anchor_priority": 12})
 
-	assert_eq(stream.enqueued.size(), 2)
-	assert_eq(stream.enqueued[0].user, "榜一")
-	assert_eq(stream.enqueued[0].priority, 15)
-	assert_eq(stream.enqueued[1].user, "榜二")
-	assert_eq(stream.enqueued[1].priority, 20)
+	assert_eq(stream.rendered.size(), 4)
+	assert_eq(stream.rendered[0].user, "群体")
+	assert_eq(stream.rendered[1].user, "榜一")
+	assert_eq(stream.rendered[2].user, "榜二")
+	assert_eq(stream.rendered[3].user, "榜三")

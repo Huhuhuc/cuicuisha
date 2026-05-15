@@ -1,17 +1,22 @@
 [gd_scene format=3 uid="uid://7wjxncfhp0bf"]
 
 [ext_resource type="Script" uid="uid://borxbwsadtsrj" path="res://script/livestream/LiveStream.gd" id="1_livestream"]
-[ext_resource type="Script" path="res://script/audience/AudienceEventHub.gd" id="2_audience_event_hub"]
+[ext_resource type="Script" uid="uid://dyflccr2cvv3c" path="res://script/audience/AudienceEventHub.gd" id="2_audience_event_hub"]
 [ext_resource type="PackedScene" uid="uid://cy5o8gh0v0yl6" path="res://scene/Vtuber.tscn" id="3_vtuber"]
-[ext_resource type="Script" path="res://script/audience/AudienceDirector.gd" id="4_audience_director"]
-[ext_resource type="Script" path="res://script/audience/groups/AudienceGroupManager.gd" id="5_group_manager"]
-[ext_resource type="Script" path="res://script/audience/ranked_viewers/RankedViewerManager.gd" id="6_ranked_manager"]
+[ext_resource type="Script" uid="uid://hxtl2lxtlqwx" path="res://script/audience/AudienceDirector.gd" id="4_audience_director"]
+[ext_resource type="Script" uid="uid://b611jt3po5tu3" path="res://script/audience/groups/AudienceGroupManager.gd" id="5_group_manager"]
+[ext_resource type="Script" uid="uid://duysqbol44h7" path="res://script/audience/ranked_viewers/RankedViewerManager.gd" id="6_ranked_manager"]
 [ext_resource type="Resource" path="res://resources/livestream/gifts/default_gift_catalog.tres" id="7_gift_catalog"]
+[ext_resource type="Script" uid="uid://ct41cudepfod7" path="res://script/audience/resources/AudienceGroupProfileResource.gd" id="8_h701e"]
 [ext_resource type="Resource" path="res://resources/audience/session/default_session.tres" id="8_session_config"]
 [ext_resource type="Resource" path="res://resources/audience/groups/appearance.tres" id="9_group_appearance"]
 [ext_resource type="Resource" path="res://resources/audience/groups/dialogue.tres" id="10_group_dialogue"]
 [ext_resource type="Resource" path="res://resources/audience/groups/gameplay.tres" id="11_group_gameplay"]
 [ext_resource type="Resource" path="res://resources/audience/ranked_viewers/fan_001.tres" id="12_fan_001"]
+[ext_resource type="Script" uid="uid://bsp480855fr71" path="res://script/audience/resources/RankedViewerProfileResource.gd" id="13_jvyfg"]
+[ext_resource type="Script" uid="uid://b8n4osp6ohldc" path="res://script/vtuber/VtuberCharacter.gd" id="14_vtuber_character"]
+[ext_resource type="Script" uid="uid://qhm4df1t0q45" path="res://script/livestream/AnchorRuntime.gd" id="15_wxddn"]
+[ext_resource type="Resource" path="res://resources/vtuber/default_vtuber_config.tres" id="16_vtuber_config"]
 
 [sub_resource type="GDScript" id="GDScript_nfws5"]
 script/source = "extends Label
@@ -97,15 +102,13 @@ custom_minimum_size = Vector2(0, 640)
 layout_mode = 2
 size_flags_vertical = 3
 
-[node name="虚拟主播" parent="主布局/左侧面板/直播画面" unique_id=720220553 node_paths=PackedStringArray("label") instance=ExtResource("3_vtuber")]
+[node name="虚拟主播" parent="主布局/左侧面板/直播画面" unique_id=720220553 instance=ExtResource("3_vtuber")]
 unique_name_in_owner = true
 layout_mode = 1
 offset_left = 431.0
 offset_top = -8.0
 offset_right = 431.0
 offset_bottom = -8.0
-label = NodePath("../字幕区")
-debug_log = true
 
 [node name="字幕区" type="Label" parent="主布局/左侧面板/直播画面" unique_id=2002754719]
 unique_name_in_owner = true
@@ -193,18 +196,36 @@ script = ExtResource("2_audience_event_hub")
 [node name="观众调度器" type="Node" parent="观众事件" unique_id=1072561378]
 unique_name_in_owner = true
 script = ExtResource("4_audience_director")
+auto_tick_enabled = true
 session_config = ExtResource("8_session_config")
 
 [node name="观众群体管理器" type="Node" parent="观众事件/观众调度器" unique_id=1004094015]
 unique_name_in_owner = true
 script = ExtResource("5_group_manager")
-group_profiles = Array[Resource]([ExtResource("9_group_appearance"), ExtResource("10_group_dialogue"), ExtResource("11_group_gameplay")])
+group_profiles = Array[ExtResource("8_h701e")]([ExtResource("9_group_appearance"), ExtResource("10_group_dialogue"), ExtResource("11_group_gameplay")])
 
 [node name="榜上观众管理器" type="Node" parent="观众事件/观众调度器" unique_id=1004094016]
 unique_name_in_owner = true
 script = ExtResource("6_ranked_manager")
-ranked_viewer_profiles = Array[Resource]([ExtResource("12_fan_001")])
+ranked_viewer_profiles = Array[ExtResource("13_jvyfg")]([ExtResource("12_fan_001")])
 
-[connection signal="presentation_completed" from="主布局/左侧面板/直播画面/虚拟主播" to="." method="_on_vtuber_presentation_completed"]
-[connection signal="response_error" from="主布局/左侧面板/直播画面/虚拟主播" to="." method="_on_vtuber_response_error"]
+[node name="主播运行时" type="Node" parent="." unique_id=1524052507]
+unique_name_in_owner = true
+script = ExtResource("15_wxddn")
+anchor_character_path = NodePath("主播角色")
+audience_events_path = NodePath("../观众事件")
+
+[node name="主播角色" type="Node" parent="主播运行时" unique_id=1524052508]
+unique_name_in_owner = true
+script = ExtResource("14_vtuber_character")
+character_config = ExtResource("16_vtuber_config")
+live2d_controller_path = NodePath("../../主布局/左侧面板/直播画面/虚拟主播/GDCubismUserModel/Live2dController")
+debug_log = true
+current_provider = ""
+current_model = ""
+
 [connection signal="audience_event_received" from="观众事件" to="." method="_on_audience_event_received"]
+[connection signal="audience_event_received" from="观众事件" to="主播运行时" method="handle_audience_event"]
+[connection signal="subtitle_error" from="主播运行时" to="." method="_on_anchor_subtitle_error"]
+[connection signal="subtitle_requested" from="主播运行时" to="." method="_on_anchor_subtitle_changed"]
+[connection signal="subtitle_changed" from="主播运行时/主播角色" to="." method="_on_anchor_subtitle_changed"]

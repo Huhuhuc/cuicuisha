@@ -50,6 +50,14 @@ var _tool_calls: Array[LLMToolCall] = []
 var _pending_messages: Array = []
 ## 本次请求携带的工具列表。
 var _pending_tools: Array[LLMTool] = []
+## 工具选择覆盖，可为 auto/required/none、具体 function name 或 OpenAI-compatible Dictionary。
+var _tool_choice_override: Variant = null
+## 工具执行后是否直接完成请求，不再追加 tool result 后重入。
+var _complete_after_tool_calls: bool = false
+## response_format 模式：text/json_object/json_schema。
+var _response_format_mode: String = "text"
+## json_schema 模式下透传的 schema payload。
+var _json_schema: Dictionary = {}
 ## 是否使用流式传输。
 var _is_stream: bool = false
 ## 流式 delta 回调。
@@ -88,6 +96,10 @@ var _req_body: String = ""
 ## [param priority] 请求优先级。
 ## [param provider] 本次请求使用的 Provider 配置。
 ## [param model_name] 本次请求使用的模型名称。
+## [param tool_choice_override] 工具选择覆盖。
+## [param complete_after_tool_calls] 工具执行后是否直接完成。
+## [param response_format_mode] response_format 模式。
+## [param json_schema] json_schema 模式 payload。
 ## 删除条件：当请求初始化参数结构变更时。
 func _init_request(
 	llm_connect: LLMConnect,
@@ -100,6 +112,10 @@ func _init_request(
 	priority: int,
 	provider: ProviderManager.ProviderConfig,
 	model_name: String,
+	tool_choice_override: Variant = null,
+	complete_after_tool_calls: bool = false,
+	response_format_mode: String = "text",
+	json_schema: Dictionary = {},
 ) -> void:
 	_connect = llm_connect
 	_provider = provider
@@ -111,6 +127,10 @@ func _init_request(
 	_priority = priority
 	_pending_messages = messages.duplicate(true)
 	_pending_tools = tools
+	_tool_choice_override = tool_choice_override
+	_complete_after_tool_calls = complete_after_tool_calls
+	_response_format_mode = response_format_mode
+	_json_schema = json_schema.duplicate(true)
 	state = State.IDLE
 
 
@@ -136,22 +156,7 @@ func _start_request() -> void:
 	state = State.CONNECTING
 
 	# 构建请求体
-	var body_dict: Dictionary = {
-		"model": _model,
-		"messages": _pending_messages,
-		"stream": _is_stream,
-	}
-	# 流式模式下请求 usage 数据
-	if _is_stream:
-		body_dict["stream_options"] = {"include_usage": true}
-	# 有工具时加入请求体
-	if _pending_tools.size() > 0:
-		var tools_arr: Array = []
-		for t: LLMTool in _pending_tools:
-			tools_arr.append(t.to_dict())
-		body_dict["tools"] = tools_arr
-		body_dict["tool_choice"] = "auto"
-
+	var body_dict: Dictionary = _build_request_body()
 	var body_json: String = JSON.stringify(body_dict)
 
 	# 解析目标地址（从 provider 配置获取）
@@ -176,6 +181,55 @@ func _start_request() -> void:
 	var err: int = _http.connect_to_host(parsed["host"], parsed["port"], tls_opts)
 	if err != OK:
 		_set_error("连接失败: " + error_string(err))
+
+
+## 构建 OpenAI-compatible chat/completions 请求体。
+## 返回可序列化为 JSON 的请求体字典。
+## 删除条件：当请求体构造迁移到独立客户端或 SDK 时。
+func _build_request_body() -> Dictionary:
+	var body_dict: Dictionary = {
+		"model": _model,
+		"messages": _pending_messages,
+		"stream": _is_stream,
+	}
+	# 流式模式下请求 usage 数据
+	if _is_stream:
+		body_dict["stream_options"] = {"include_usage": true}
+	# 有工具时加入请求体
+	if _pending_tools.size() > 0:
+		var tools_arr: Array = []
+		for t: LLMTool in _pending_tools:
+			tools_arr.append(t.to_dict())
+		body_dict["tools"] = tools_arr
+		body_dict["tool_choice"] = _build_tool_choice()
+
+	if _response_format_mode == "json_object":
+		body_dict["response_format"] = {"type": "json_object"}
+	elif _response_format_mode == "json_schema" and not _json_schema.is_empty():
+		body_dict["response_format"] = {
+			"type": "json_schema",
+			"json_schema": _json_schema,
+		}
+	return body_dict
+
+
+## 构建 tool_choice 字段，支持 auto/required/none 或指定 function name。
+## 返回 OpenAI-compatible tool_choice 值。
+## 删除条件：当工具选择策略改由 Provider Adapter 处理时。
+func _build_tool_choice() -> Variant:
+	if _tool_choice_override == null:
+		return "auto"
+	if typeof(_tool_choice_override) == TYPE_DICTIONARY:
+		return _tool_choice_override
+	var choice := str(_tool_choice_override)
+	if choice == "" or choice == "auto" or choice == "required" or choice == "none":
+		return "auto" if choice == "" else choice
+	return {
+		"type": "function",
+		"function": {
+			"name": choice,
+		}
+	}
 
 
 ## 推进请求状态机一步。应在每帧调用一次。
@@ -421,6 +475,9 @@ func _execute_tool_calls() -> void:
 		_pending_messages.append(tc.to_result_message(result))
 
 	_tool_calls.clear()
+	if _complete_after_tool_calls:
+		_complete()
+		return
 	if _connect == null or _provider == null:
 		state = State.COMPLETED
 		return

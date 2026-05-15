@@ -1,4 +1,4 @@
-## 虚拟主播类，挂载到 vtuber 场景下。
+## 虚拟主播逻辑节点。
 ##
 ## 管理两阶段 LLM 管线：对话完成后触发控制 LLM，
 ## 两阶段均完成后同步呈现文本和 Live2D 表情/动作。
@@ -8,8 +8,8 @@
 extends "res://script/vtuber/BaseCharacterLLM.gd"
 
 @export var character_config: VtuberCharacterConfigResource
+@export var live2d_controller_path: NodePath
 
-@export var label: Label
 @export var fake_stream_enabled: bool = true
 @export_range(1.0, 80.0, 1.0)
 var fake_stream_chars_per_second: float = 20.0
@@ -19,6 +19,9 @@ var fake_stream_punctuation_pause: float = 0.18
 
 ## Live2D 表现阶段完成后触发，供父级 UI 更新最终字幕。
 signal presentation_completed(full_text: String)
+
+## 字幕文本更新信号，供外部 UI 显示假流式字幕。
+signal subtitle_changed(text: String)
 
 ## Live2D 控制器实例，无模型节点时为 null。
 var _live2d_controller: Live2DController = null
@@ -40,12 +43,14 @@ func _ready() -> void:
 	if Engine.is_editor_hint():
 		return
 	_apply_character_config()
+	_connect_chunk_signal()
 	super._ready()
 
-	# 查找场景中的 Live2D 控制器节点
-	_live2d_controller = get_node_or_null("GDCubismUserModel/Live2dController")
-	if _live2d_controller != null and not _live2d_controller.expression_started.is_connected(_on_expression_started):
-		_live2d_controller.expression_started.connect(_on_expression_started)
+	_resolve_live2d_controller()
+	if _live2d_controller != null:
+		_live2d_controller.configure_from_character_config(character_config)
+		if not _live2d_controller.expression_started.is_connected(_on_expression_started):
+			_live2d_controller.expression_started.connect(_on_expression_started)
 
 
 ## 应用角色配置 Resource 到对话参数（提示词、Provider、模型）。
@@ -79,8 +84,7 @@ func submit_chat_message(new_text: String, priority: int = 0) -> void:
 	_fake_stream_finished = false
 	_control_finished = false
 	_presentation_finished = false
-	if label != null:
-		label.text = "响应中...."
+	_update_subtitle("响应中....")
 	send_message(new_text, priority)
 
 
@@ -89,6 +93,24 @@ func submit_chat_message(new_text: String, priority: int = 0) -> void:
 ## 删除条件：当输入框交互改为直接绑定 submit_chat_message 时。
 func _on_line_edit_text_submitted(new_text: String) -> void:
 	submit_chat_message(new_text)
+
+
+## 连接基类流式信号到本逻辑节点的字幕缓冲。
+## 删除条件：当流式回调由独立 presenter 管理时。
+func _connect_chunk_signal() -> void:
+	if not chunk_received.is_connected(_on_chunk_received):
+		chunk_received.connect(_on_chunk_received)
+
+
+## 解析外部视觉场景中的 Live2D 控制器。
+## 删除条件：当 Live2D 控制器通过依赖注入统一传入时。
+func _resolve_live2d_controller() -> void:
+	if live2d_controller_path.is_empty():
+		push_warning("VtuberCharacter 缺少 live2d_controller_path，文本将不等待 Live2D 控制")
+		return
+	_live2d_controller = get_node_or_null(live2d_controller_path) as Live2DController
+	if _live2d_controller == null:
+		push_warning("VtuberCharacter 无法找到 Live2DController: %s" % live2d_controller_path)
 
 
 ## 流式 delta 回调，仅累积文本；字幕由表情启动后的假流式统一呈现。
@@ -144,8 +166,7 @@ func _finish_presentation() -> void:
 		return
 	_presentation_finished = true
 	var final_text := _displayed_text if _displayed_text != "" else _final_response_text
-	if label != null:
-		label.text = final_text
+	_update_subtitle(final_text)
 	_response_buffer = ""
 	_final_response_text = ""
 	_displayed_text = ""
@@ -168,8 +189,7 @@ func _start_fake_stream_if_needed() -> void:
 	if not fake_stream_enabled:
 		_displayed_text = _final_response_text
 		_fake_stream_finished = true
-		if label != null:
-			label.text = _displayed_text
+		_update_subtitle(_displayed_text)
 		_try_finish_presentation()
 		return
 	_run_fake_stream()
@@ -179,13 +199,11 @@ func _start_fake_stream_if_needed() -> void:
 ## 删除条件：当使用真实语音/字幕时间轴驱动时。
 func _run_fake_stream() -> void:
 	_displayed_text = ""
-	if label != null:
-		label.text = ""
+	_update_subtitle("")
 	for i: int in range(_final_response_text.length()):
 		var ch: String = _final_response_text.substr(i, 1)
 		_displayed_text += ch
-		if label != null:
-			label.text = _displayed_text
+		_update_subtitle(_displayed_text)
 		var delay: float = 1.0 / maxf(fake_stream_chars_per_second, 1.0)
 		if _is_pause_character(ch):
 			delay += fake_stream_punctuation_pause
@@ -200,6 +218,11 @@ func _run_fake_stream() -> void:
 ## 删除条件：当字幕节奏由配置表或语音时间轴驱动时。
 func _is_pause_character(ch: String) -> bool:
 	return ["，", "。", "！", "？", ",", ".", "!", "?", "\n"].has(ch)
+
+
+## 发出字幕更新信号，供外部 UI 显示假流式字幕。
+func _update_subtitle(text: String) -> void:
+	subtitle_changed.emit(text)
 
 
 ## 当控制阶段和字幕阶段都完成时发射最终完成信号。

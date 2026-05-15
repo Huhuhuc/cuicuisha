@@ -13,6 +13,12 @@ extends Node
 signal audience_event_ready(user: String, text: String, metadata: Dictionary)
 
 @export var audience_economy_enabled: bool = true
+@export var auto_tick_enabled: bool = false
+@export var initial_tick_delay_seconds: float = 2.0
+@export var tick_interval_min_seconds: float = 5.0
+@export var tick_interval_max_seconds: float = 8.0
+@export var atmosphere_message_interval_seconds: float = 0.8
+@export_range(0.0, 1.0, 0.01) var ranked_tick_probability: float = 1.0
 @export var session_config: AudienceSessionConfigResource
 
 var group_manager: AudienceGroupManager
@@ -20,9 +26,10 @@ var ranked_viewer_manager: RankedViewerManager
 var active_anchor_context: Dictionary = {}
 var session_stats: StreamSessionStats
 var _tick_timer: Timer
+var _atmosphere_timer: Timer
+var _atmosphere_queue: Array[Dictionary] = []
 var _last_group_tick: float = 0.0
 var _last_ranked_tick: float = 0.0
-var _first_tick_done: bool = false
 
 
 ## 初始化会话统计、加载群体与榜上观众数据，并连接管理器信号。
@@ -36,18 +43,9 @@ func _ready() -> void:
 	if ranked_viewer_manager != null and ranked_viewer_manager.viewers.is_empty():
 		ranked_viewer_manager.load_profiles()
 	_connect_manager_signals()
-	_start_tick_timer()
-
-
-## 首帧立即触发一次 tick，确保启动时有时序完整的观众反应。
-## 删除条件：当初始事件改为由场景入场信号触发时。
-func _process(_delta: float) -> void:
-	if _first_tick_done:
-		set_process(false)
-		return
-	_first_tick_done = true
-	print("[AudienceDirector] _process first tick, group_manager=%s ranked=%s" % [group_manager, ranked_viewer_manager])
-	_on_tick()
+	if auto_tick_enabled:
+		_start_tick_timer()
+	set_process(false)
 
 
 ## 校验、构建元数据并发布一条观众事件结果，同时更新会话统计和主播上下文。
@@ -58,6 +56,8 @@ func publish_result(event_result: AudienceEventResult) -> void:
 		return
 	var validated_result := _validate_result_for_publish(event_result)
 	if validated_result == null:
+		return
+	if _queue_atmosphere_messages(validated_result):
 		return
 	var publish_metadata := _build_publish_metadata(validated_result)
 	_apply_result_to_stats(validated_result)
@@ -240,6 +240,68 @@ func _build_publish_metadata(result: AudienceEventResult) -> Dictionary:
 			return metadata
 
 
+## 将群体 LLM 的多条样本弹幕排入轻量发布队列。
+## 第一条立即发布，其余按 atmosphere_message_interval_seconds 逐条发布。
+## 返回 true 表示本次 result 已由氛围队列接管。
+## 删除条件：当直播氛围弹幕改为独立节点或外部平台事件流时。
+func _queue_atmosphere_messages(result: AudienceEventResult) -> bool:
+	if result.result_type != "normal":
+		return false
+	var sample_messages: Array = result.metadata.get("sample_messages", [])
+	if sample_messages.is_empty():
+		return false
+	var cleaned_messages: Array[String] = []
+	for item: Variant in sample_messages:
+		var message := str(item).strip_edges()
+		if not message.is_empty():
+			cleaned_messages.append(message)
+	if cleaned_messages.is_empty():
+		return false
+	for i: int in range(cleaned_messages.size()):
+		var metadata := result.metadata.duplicate()
+		metadata.erase("sample_messages")
+		metadata["type"] = "normal"
+		metadata["audience_group"] = result.audience_group
+		metadata["atmosphere"] = true
+		metadata["sample_index"] = i
+		metadata["sample_count"] = cleaned_messages.size()
+		metadata["anchor_trigger"] = false
+		_atmosphere_queue.append({
+			"user": result.viewer_name,
+			"text": cleaned_messages[i],
+			"metadata": metadata,
+		})
+	_publish_next_atmosphere_message()
+	return true
+
+
+## 发布下一条氛围弹幕，并在队列未空时启动短间隔 timer。
+## 删除条件：当氛围弹幕播放节奏由独立节点负责时。
+func _publish_next_atmosphere_message() -> void:
+	if _atmosphere_queue.is_empty():
+		return
+	var item: Dictionary = _atmosphere_queue.pop_front()
+	audience_event_ready.emit(
+		str(item.get("user", "")),
+		str(item.get("text", "")),
+		item.get("metadata", {})
+	)
+	if not _atmosphere_queue.is_empty():
+		_start_atmosphere_timer()
+
+
+## 启动氛围弹幕 timer，避免一次 LLM 批量输出瞬间刷屏。
+## 删除条件：当氛围弹幕播放节奏由独立节点负责时。
+func _start_atmosphere_timer() -> void:
+	if _atmosphere_timer == null:
+		_atmosphere_timer = Timer.new()
+		_atmosphere_timer.one_shot = true
+		_atmosphere_timer.timeout.connect(_publish_next_atmosphere_message)
+		add_child(_atmosphere_timer)
+	if _atmosphere_timer.is_stopped():
+		_atmosphere_timer.start(atmosphere_message_interval_seconds)
+
+
 ## 从榜上观众管理器中获取指定观众，管理器为空时返回 null。
 ## [param viewer_id] 观众唯一标识
 ## 返回 RankedViewerCharacter 实例或 null。
@@ -314,26 +376,31 @@ func _get_anchor_priority(result_type: String, fallback: int) -> int:
 
 
 ## 启动周期性 tick 定时器，驱动观众事件生成。
-## 使用 5-12 秒随机间隔，LLM 触发仍受窗口预算约束。
+## 首轮短延迟启动，之后使用可配置随机间隔；LLM 触发仍受窗口预算约束。
 ## 删除条件：当事件源改为外部直播平台推送时。
 func _start_tick_timer() -> void:
-	_tick_timer = Timer.new()
-	_tick_timer.one_shot = true
-	_tick_timer.timeout.connect(_on_tick)
-	add_child(_tick_timer)
-	_tick_timer.start(randf_range(5.0, 12.0))
+	if not auto_tick_enabled:
+		return
+	if _tick_timer == null:
+		_tick_timer = Timer.new()
+		_tick_timer.one_shot = true
+		_tick_timer.timeout.connect(_on_tick)
+		add_child(_tick_timer)
+	if _tick_timer.is_stopped():
+		_tick_timer.start(maxf(initial_tick_delay_seconds, 0.1))
 
 
 ## tick 超时回调：生成定时心跳事件，按窗口预算触发随机观众反应。
 ## 删除条件：当事件源改为外部直播平台推送时。
 func _on_tick() -> void:
+	if not auto_tick_enabled:
+		return
 	var now := Time.get_ticks_msec() / 1000.0
 	var event := _create_tick_event()
-	print("[AudienceDirector] _on_tick fired")
 	_try_dispatch_group_tick(event, now)
 	_try_dispatch_ranked_tick(event, now)
 	if _tick_timer != null:
-		_tick_timer.start(randf_range(5.0, 12.0))
+		_tick_timer.start(_next_tick_interval())
 
 
 ## 创建 tick 心跳事件，强度随机低-中档。
@@ -355,39 +422,36 @@ func _create_tick_event() -> AudienceEvent:
 ## 删除条件：当群体触发逻辑改为独立调度器时。
 func _try_dispatch_group_tick(event: AudienceEvent, now: float) -> void:
 	if group_manager == null or group_manager.groups.is_empty():
-		print("[AudienceDirector] group tick skipped: manager=%s groups=%d" % [group_manager, group_manager.groups.size() if group_manager else -1])
 		return
 	var window := 30.0
 	if session_config != null:
 		window = session_config.group_llm_window_seconds
-	if now - _last_group_tick < window:
+	if _last_group_tick > 0.0 and now - _last_group_tick < window:
 		return
 	var keys := group_manager.groups.keys()
 	var group_id: String = keys[randi() % keys.size()]
 	var profile := group_manager.get_profile(group_id)
 	if profile == null:
-		print("[AudienceDirector] group tick skipped: profile null for %s" % group_id)
 		return
 	var trigger_score := randf_range(0.3, 0.8)
-	print("[AudienceDirector] group tick dispatching: %s score=%.2f" % [group_id, trigger_score])
 	dispatch_group_event(group_id, event, profile, trigger_score)
 	_last_group_tick = now
 
 
 ## 尝试向随机榜上观众分发 tick 事件，遵守 LLM 调用预算窗口。
-## 50% 概率跳过，模拟非每次都有榜上观众反应。
+## 概率门只控制榜上观众稀有度，不作为主要冷场来源。
 ## [param event] tick 事件
 ## [param now] 当前时间（秒）
 ## 删除条件：当榜上观众触发逻辑改为独立调度器时。
 func _try_dispatch_ranked_tick(event: AudienceEvent, now: float) -> void:
 	if ranked_viewer_manager == null or ranked_viewer_manager.viewers.is_empty():
 		return
-	if randf() > 0.5:
+	if randf() > ranked_tick_probability:
 		return
 	var window := 30.0
 	if session_config != null:
 		window = session_config.ranked_viewer_llm_window_seconds
-	if now - _last_ranked_tick < window:
+	if _last_ranked_tick > 0.0 and now - _last_ranked_tick < window:
 		return
 	var keys := ranked_viewer_manager.viewers.keys()
 	var viewer_id: String = keys[randi() % keys.size()]
@@ -403,3 +467,11 @@ func _try_dispatch_ranked_tick(event: AudienceEvent, now: float) -> void:
 		now
 	)
 	_last_ranked_tick = now
+
+
+## 生成下一次 tick 间隔，保证配置反转时仍有有效范围。
+## 删除条件：当 tick 调度迁移到独立 scheduler 时。
+func _next_tick_interval() -> float:
+	var min_seconds := maxf(tick_interval_min_seconds, 0.1)
+	var max_seconds := maxf(tick_interval_max_seconds, min_seconds)
+	return randf_range(min_seconds, max_seconds)

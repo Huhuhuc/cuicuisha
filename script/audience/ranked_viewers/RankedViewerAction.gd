@@ -35,6 +35,15 @@ static func from_json_text(raw_text: String) -> RankedViewerAction:
 		action.error_message = "输出不是 JSON 对象"
 		return action
 	var data: Dictionary = parsed
+	return from_dictionary(data)
+
+
+## 从工具参数字典解析为 RankedViewerAction 实例。
+## [param data] Function Calling 传入的参数字典。
+## 返回校验完成的行动意图。
+## 删除条件：当行动解析迁移到独立的 Parser 类时。
+static func from_dictionary(data: Dictionary) -> RankedViewerAction:
+	var action := RankedViewerAction.new()
 	action.action_type = str(data.get("action_type", "none"))
 	action.message = str(data.get("message", ""))
 	action.gift_id = str(data.get("gift_id", ""))
@@ -45,6 +54,14 @@ static func from_json_text(raw_text: String) -> RankedViewerAction:
 	action.valid = action.action_type in ["none", "message", "gift", "sc", "follow"]
 	if not action.valid:
 		action.error_message = "未知行动类型: %s" % action.action_type
+		return action
+	if action.action_type in ["message", "gift", "sc", "follow"] and action.message.strip_edges().is_empty():
+		action.valid = false
+		action.error_message = "行动消息不能为空"
+		return action
+	if action.action_type == "gift" and action.gift_id.strip_edges().is_empty():
+		action.valid = false
+		action.error_message = "礼物行动缺少 gift_id"
 	return action
 
 

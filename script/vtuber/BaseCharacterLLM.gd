@@ -9,7 +9,7 @@
 
 @tool
 @abstract class_name BaseAICharacter
-extends Control
+extends Node
 
 
 
@@ -123,8 +123,19 @@ func remove_tool(func_name: String) -> void:
 ## 发送一条消息给 LLM 并等待回复。
 ## [param content] 用户输入文本。
 ## [param priority] 请求优先级，数值越大越优先。
+## [param tool_choice_override] 工具选择覆盖，可为 auto/required/none 或具体 function name。
+## [param complete_after_tool_calls] 为 true 时工具执行后直接完成请求。
+## [param response_format_mode] text/json_object/json_schema，默认 text。
+## [param json_schema] json_schema 模式下透传的 schema payload。
 ## 删除条件：当消息发送逻辑重构为独立的请求管理器时。
-func send_message(content: String, priority: int = 0) -> void:
+func send_message(
+	content: String,
+	priority: int = 0,
+	tool_choice_override: Variant = null,
+	complete_after_tool_calls: bool = false,
+	response_format_mode: String = "text",
+	json_schema: Dictionary = {},
+) -> void:
 	if _current_request != null and not _current_request.is_done():
 		response_error.emit("角色请求仍在进行中，拒绝覆盖当前回复")
 		return
@@ -148,7 +159,20 @@ func send_message(content: String, priority: int = 0) -> void:
 			var msg_role: String = str(d.get("role", "?"))
 			var msg_text: String = str(d.get("content", ""))
 			print("  [%s] %s" % [msg_role, msg_text])
-	_current_request = _llm.start_chat(dicts, _on_chunk, _on_complete, _on_error, priority, _tools, _provider, _model)
+	_current_request = _llm.start_chat(
+		dicts,
+		_on_chunk,
+		_on_complete,
+		_on_error,
+		priority,
+		_tools,
+		_provider,
+		_model,
+		tool_choice_override,
+		complete_after_tool_calls,
+		response_format_mode,
+		json_schema
+	)
 
 
 ## 默认的流式 delta 回调，提取 content 并 emit 信号。

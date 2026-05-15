@@ -2,142 +2,307 @@
 
 ## 项目概述
 
-基于 Godot 4.6 的虚拟主播直播应用。核心管线：**LLM 对话生成 → Live2D 表情/动作控制 → 直播 UI 呈现**。
+基于 Godot 4.6 的虚拟主播直播应用。核心管线是：**观众/玩家事件 → LLM 对话生成 → Live2D 表情/动作控制 → 直播 UI 呈现 → 主播回复回流观众系统**。
 
 - 引擎：Godot 4.6+，GL Compatibility 渲染
-- 主场景：`scene/LiveStream.tscn`
-- 分辨率：1920x1080，60 FPS
+- 项目名：`project_cuicuisha`
+- 主场景：`res://scene/LiveStream.tscn`
+- Autoload：`LLM` → `res://script/LLM/llm_connect.gd`
+- 分辨率：1920x1080，60 FPS，borderless
+- 插件：`addons/godot_mcp/plugin.cfg`、`addons/gut/plugin.cfg`
+- GDExtension：`gd_cubism=true`
+- 渲染：`gl_compatibility`
+- 物理：Jolt Physics
+
+`AGENTS.md` 是指向 `CLAUDE.md` 的 symlink，项目级 agent 说明应维护本文件。
+
+## 新 Agent 快速入口
+
+接手本仓库时先读本文件，再按任务类型查看对应代码。不要先大范围重构；本项目已经有 LLM、VTuber、观众系统、直播队列、资源配置和 Godot MCP 工作流，优先复用现有基础设施。
+
+推荐熟悉顺序：
+
+1. `project.godot`：确认 Autoload、插件、主场景、渲染和分辨率。
+2. `scene/LiveStream.tscn` + `script/livestream/LiveStream.gd`：直播主场景、弹幕/礼物渲染、观众事件入口。
+3. `script/livestream/AnchorRuntime.gd`：主播消息优先级队列、字幕转发、主播回复回流。
+4. `scene/Vtuber.tscn` + `script/vtuber/VtuberCharacter.gd` + `script/vtuber/BaseCharacterLLM.gd`：VTuber 两阶段 LLM 管线、假流式字幕、Live2D 表情/动作完成信号。
+5. `script/LLM/`：Provider、请求队列、SSE/非流式解析、Function Calling、并发控制。
+6. `script/audience/` + `resources/audience/`：观众调度、群体观众、榜上观众、钱包/经济模型、会话配置。
+7. `config/model_setting.cfg` + 本地 `config/model_secrets.local.cfg`：模型配置与密钥来源；密钥文件不得提交。
+
+常见任务定位：
+
+| 任务 | 优先查看 |
+|------|---------|
+| 主播回复、字幕、表情/动作时序 | `script/vtuber/VtuberCharacter.gd`、`script/vtuber/Live2DController.gd`、`scene/Vtuber.tscn` |
+| 主播队列、完成后继续处理下一条 | `script/livestream/AnchorRuntime.gd`、`script/livestream/LiveStream.gd` |
+| LLM 请求、工具调用、队列问题 | `script/LLM/llm_connect.gd`、`script/LLM/llm_request.gd`、`script/LLM/llm_tool*.gd` |
+| 弹幕、礼物、SC、直播 UI | `script/livestream/LiveStream.gd`、`script/livestream/DanmakuLabel.gd`、`script/livestream/ScPanel.gd`、`script/livestream/GiftEffect.gd` |
+| 观众系统、群体分类、榜上观众 | `script/audience/AudienceDirector.gd`、`script/audience/groups/`、`script/audience/ranked_viewers/` |
+| 观众 Function Calling | `script/audience/tools/SubmitAudienceGroupReactionTool.gd`、`script/audience/tools/SubmitRankedViewerActionTool.gd` |
+| 资源字段与 Inspector 配置 | `script/*/resources/*.gd`、`resources/**/*.tres` |
+| 场景节点、Inspector 属性、运行日志 | Godot MCP Native 优先，必要时才 fallback 到 headless Godot |
+| GUT 测试与覆盖率 | `.gutconfig.json`、`test/unit/`、`test/integration/`、`tools/test_coverage.gd` |
+
+开发时保持中文说明优先；命令、路径、类名、工具名、commit hash 等可执行标识保持原样。用户明确说“不要写 test / 不用写 test”时，不新增测试任务。
 
 ## 目录结构
 
 ```
-config/          # LLM Provider、模型密钥
-scene/           # Godot 场景文件（Entry / LiveStream / Vtuber）
-script/LLM/      # LLM 集成层（连接、消息、工具调用、Provider 管理）
-script/vtuber/   # VTuber 角色（基类、Live2D 控制、Function Calling 工具）
-script/audience/ # 观众系统（调度器、事件中心、群体管理、榜上观众、经济模型）
-script/livestream/ # 直播逻辑（主场景控制器、礼物资源）
-resources/       # Godot Resource 文件（角色配置、礼物目录、观众配置、会话配置）
-addons/          # gd_cubism（Live2D）、godot_mcp（MCP 桥接）、gut（测试）
-assets/          # Live2D 模型、直播素材
-third_party/     # git 子模块（gd_cubism、live-scene）
+config/             # LLM Provider、公用模型配置、本地密钥
+config/audience/    # 观众配置补充目录
+scene/              # Godot 场景文件（Entry / LiveStream / Vtuber / GiftEffect / ScPanel）
+script/LLM/         # LLM 集成层（Provider、请求、消息、工具、工具调用）
+script/vtuber/      # VTuber 角色、Live2D 控制、角色配置、Live2D Function Calling 工具
+script/livestream/  # 直播主场景、主播运行时、弹幕、SC 面板、礼物特效、礼物资源脚本
+script/audience/    # 观众系统（调度、事件、群体、榜上观众、资源、会话、工具）
+resources/          # 入库 Resource 数据（VTuber、礼物、观众群体、榜上观众、会话）
+addons/             # gd_cubism、godot_mcp、gut
+assets/             # Live2D 模型与直播素材
+third_party/        # git 子模块（gd_cubism、live-scene）
+test/               # GUT 测试，按模块分为 unit / integration
+tools/              # 项目内验证脚本，例如覆盖率门禁
+docs/superpowers/   # specs / plans 设计与实施计划
+.claude/skills/     # 项目级技能说明
+.codex/config.toml  # Codex MCP 配置
+.mcp.json           # MCP 客户端配置
 ```
 
-## 架构
+## 场景结构
 
-### Autoload 单例
+### `scene/LiveStream.tscn`
 
-| 名称 | 脚本 | 职责 |
-|------|------|------|
-| `LLM` | `script/LLM/llm_connect.gd` | 全局 LLM 连接管理，请求队列，流式/非流式，Function Calling |
+根节点为 `直播间`，脚本是 `script/livestream/LiveStream.gd`。主要节点：
 
-### Godot MCP Native
+| 节点 | 职责 |
+|------|------|
+| `主布局/左侧面板/直播画面/虚拟主播` | 实例化 `scene/Vtuber.tscn`，负责主播角色和 Live2D |
+| `主布局/左侧面板/直播画面/字幕区` | 主播字幕显示，由 `VtuberCharacter` / `AnchorRuntime` 转发更新 |
+| `主布局/右侧面板/醒目留言区` | SC 面板容器 |
+| `主布局/右侧面板/弹幕列表` | 普通弹幕列表 |
+| `主布局/右侧面板/输入框` / `发送按钮` / `送礼按钮` | 本地玩家输入与礼物触发 |
+| `弹幕飘屏层` | 飘屏弹幕和礼物特效父节点 |
+| `观众事件` | `AudienceEventHub`，汇总子源观众事件并通知主播回复 |
+| `观众事件/观众调度器` | `AudienceDirector`，观众系统调度入口 |
+| `观众群体管理器` | `AudienceGroupManager` |
+| `榜上观众管理器` | `RankedViewerManager` |
+| `主播运行时` | `AnchorRuntime`，串行处理主播 LLM 消息队列 |
 
-项目使用 `addons/godot_mcp` 中的 Godot MCP Native 插件作为编辑器侧 MCP 服务。插件通过 `res://addons/godot_mcp/plugin.cfg` 启用，本仓库当前插件代码默认使用 HTTP `http://localhost:9080/mcp`，本地 MCP 配置见 `.mcp.json`。
+### `scene/Vtuber.tscn`
 
-与旧版 `godot-mcp` 的区别：
+根节点 `Vtuber` 使用 `script/vtuber/VtuberCharacter.gd`。内部包含 `GDCubismUserModel`，并挂载：
 
-- 旧版插件依赖外部 `npx @coding-solo/godot-mcp` 服务，通过 Godot 内 WebSocket 桥接到端口 `6550`。
-- 旧版插件会注册 `MCPGameBridge` autoload；Native 版不再需要该 autoload，也不保留 `addons/godot_mcp/game_bridge/`。
-- Native 版服务器在 Godot 插件内原生实现，支持 HTTP/stdio 传输，默认 HTTP 端口由插件 `http_port` 决定。
-- Native 版工具面覆盖节点、脚本、场景、编辑器、调试、项目/资源管理；上游 README 可能比当前仓库插件代码更新，因此每次使用前仍以当前会话暴露的 MCP 工具为准。
+- `GDCubismEffectBreath`
+- `GDCubismEffectEyeBlink`
+- `Live2dController` → `script/vtuber/Live2DController.gd`
 
-### 两阶段 LLM 管线
+场景和节点编辑优先使用 Godot MCP Native。`.tscn` 手工编辑只作为 MCP 缺失或无法完成时的 fallback，并需要说明原因。
+
+## 运行管线
+
+### 主播两阶段 LLM 管线
 
 ```
-用户/弹幕输入 → VtuberCharacter.submit_chat_message()
-  ↓
-[阶段 1: 对话] BaseAICharacter.send_message()
-  → 对话 LLM 流式生成文本
-  → chunk_received 实时更新字幕
-  ↓
-[阶段 2: Live2D 控制] Live2DController.analyze_and_apply()
-  → 控制 LLM 分析对话内容
-  → Function Calling 调用工具（set_expression / set_motion / set_parameters）
-  → 执行于 GDCubismUserModel
-  ↓
-[presentation_completed] → UI 更新，处理队列中下一条弹幕
+玩家/观众触发主播回复
+  → LiveStream._on_audience_event_received()
+  → AnchorRuntime.enqueue_anchor_message(user, text, priority)
+  → VtuberCharacter.submit_chat_message()
+  → BaseAICharacter.send_message()
+  → LLMConnect.start_chat()
+  → LLMRequest 驱动 OpenAI-compatible /chat/completions
+  → VtuberCharacter 收集对话文本
+  → Live2DController.analyze_and_apply()
+  → set_expression / set_motion / set_parameters
+  → 表情开始后 VtuberCharacter 按配置假流式输出字幕
+  → presentation_completed
+  → AnchorRuntime.notify_anchor_reply()
+  → AudienceEventHub.notify_anchor_reply()
+  → AudienceDirector.receive_anchor_reply()
 ```
 
-### 核心类
+关键要求：
+
+- `VtuberCharacter` 是表现完成门：只有 `presentation_completed` 后，`AnchorRuntime` 才继续处理下一条主播消息。
+- 假流式字幕由 `fake_stream_enabled`、`fake_stream_chars_per_second`、`fake_stream_punctuation_pause` 控制。
+- 对话文本先生成，Live2D 控制再分析并触发表情/动作；字幕应在表情开始后逐步显示。
+- `response_error` 会释放 `AnchorRuntime` 队列锁并继续下一条。
+
+### 观众事件管线
+
+```
+AudienceDirector tick / anchor_reply_completed / 外部事件
+  → AudienceGroupManager / RankedViewerManager
+  → AudienceGroupCharacter / RankedViewerCharacter
+  → BaseAICharacter + LLMConnect
+  → submit_audience_group_reaction / submit_ranked_viewer_action
+  → AudienceEventResult
+  → AudienceDirector.publish_result()
+  → AudienceEventHub.audience_event_received
+  → LiveStream 渲染弹幕 / SC / 礼物 / 关注
+  → metadata.anchor_trigger 为 true 时进入 AnchorRuntime
+```
+
+观众系统原则：
+
+- 群体观众和榜上观众都由 LLM 驱动，不使用纯随机文本替代。
+- 群体观众复用 `BaseAICharacter`，每个 `AudienceGroupCharacter` 表示一类观众的群体意识。
+- 榜上观众复用 `BaseAICharacter`，每个 `RankedViewerCharacter` 有独立 persona、speech_style、relationship、memory_summary 和 wallet。
+- 榜上观众消费由 `RankedViewerWallet` 校准，LLM 只看语义预算标签，不直接拿内部预算数字。
+- 观众模型选择使用 `AudienceModelSelector` 按 `performance_level` 选最低满足模型，不另造模型等级体系。
+
+## 核心类
+
+### LLM 层
 
 | 类 | 脚本 | 职责 |
 |----|------|------|
-| `LLMConnect` | `script/LLM/llm_connect.gd` | API 客户端，HTTP 连接状态机，并发控制，工具自动执行 |
-| `ProviderManager` | `script/LLM/llm_provider.gd` | 多 Provider 注册，模型配置，API 密钥管理 |
-| `LLMMessage` | `script/LLM/llm_message.gd` | 消息数据，OpenAI 格式转换 |
-| `LLMTool` | `script/LLM/llm_tool.gd` | Function Calling 工具基类（子类实现 `execute()`） |
-| `LLMToolCall` | `script/LLM/llm_tool_call.gd` | LLM 返回的工具调用解析 |
-| `BaseAICharacter` | `script/vtuber/BaseCharacterLLM.gd` | AI 角色基类：对话历史、工具注册、上下文压缩、Provider 切换 |
-| `VtuberCharacter` | `script/vtuber/VtuberCharacter.gd` | VTuber 角色：两阶段管线协调、字幕呈现 |
-| `Live2DController` | `script/vtuber/Live2DController.gd` | 控制 LLM：分析对话 → 驱动 Live2D 表情/动作 |
-| `LiveStream` | `script/livestream/LiveStream.gd` | 直播主场景：弹幕渲染、礼物系统、优先级队列 |
-| `AudienceDirector` | `script/audience/AudienceDirector.gd` | 观众调度入口：消费校验、主播回复上下文、事件路由 |
-| `AudienceEventHub` | `script/audience/AudienceEventHub.gd` | 直播间内部事件总线：子源连接、主播回复广播 |
-| `AudienceModelSelector` | `script/audience/AudienceModelSelector.gd` | 按 performance_level 选择最低满足模型 |
-| `AudienceGroupManager` | `script/audience/groups/AudienceGroupManager.gd` | 群体意识弹幕管理：Profile 加载、群体分发 |
-| `RankedViewerManager` | `script/audience/ranked_viewers/RankedViewerManager.gd` | 榜上观众管理：持久粉丝人格、钱包、经济模型 |
+| `LLMConnect` | `script/LLM/llm_connect.gd` | 全局 Autoload，Provider 管理、并发控制、优先队列、请求驱动 |
+| `ProviderManager` | `script/LLM/llm_provider.gd` | 加载 `config/model_setting.cfg` 与 `config/model_secrets.local.cfg`，注册 Provider / Model |
+| `LLMRequest` | `script/LLM/llm_request.gd` | 单次请求状态机，HTTPClient、SSE、非流式 JSON、tool_calls 重入 |
+| `LLMMessage` | `script/LLM/llm_message.gd` | 消息数据与 OpenAI 格式转换 |
+| `LLMTool` | `script/LLM/llm_tool.gd` | Function Calling 工具基类 |
+| `LLMToolCall` | `script/LLM/llm_tool_call.gd` | LLM 返回工具调用解析 |
 
-### LLM Function Calling 工具
+### VTuber 层
 
-| 工具 | 脚本 | 功能 |
-|------|------|------|
-| `SetExpressionTool` | `script/vtuber/tools/SetExpressionTool.gd` | 切换表情（exp_01 ~ exp_08） |
-| `SetMotionTool` | `script/vtuber/tools/SetMotionTool.gd` | 播放动作（Idle/默认组，优先级 0-3） |
-| `SetParametersTool` | `script/vtuber/tools/SetParametersTool.gd` | 微调 Live2D 参数（眼部、眉毛、嘴型、头部旋转） |
+| 类 | 脚本 | 职责 |
+|----|------|------|
+| `BaseAICharacter` | `script/vtuber/BaseCharacterLLM.gd` | AI 角色基类：历史、工具、Provider 切换、上下文压缩、请求回调 |
+| `VtuberCharacter` | `script/vtuber/VtuberCharacter.gd` | 主播角色：对话 LLM、Live2D 控制、假流式字幕、`presentation_completed` |
+| `Live2DController` | `script/vtuber/Live2DController.gd` | 控制 LLM：根据对话调用 Live2D 工具 |
+| `VtuberCharacterConfigResource` | `script/vtuber/resources/VtuberCharacterConfigResource.gd` | 主播系统提示词、对话模型、控制模型、控制上下文轮数 |
 
-### 直播事件优先级
+### 直播层
 
-| 类型 | 优先级 | 说明 |
-|------|--------|------|
-| 玩家输入 | 30 | 最高优先 |
-| Super Chat | 20 | 付费消息 |
-| 普通弹幕 | 1 | 串行处理 |
+| 类 | 脚本 | 职责 |
+|----|------|------|
+| `LiveStream` | `script/livestream/LiveStream.gd` | 主场景控制器：观众事件分发、弹幕/SC/礼物渲染、主播消息提交 |
+| `AnchorRuntime` | `script/livestream/AnchorRuntime.gd` | 主播运行时队列：按优先级串行提交、转发字幕、回流主播回复 |
+| `DanmakuLabel` | `script/livestream/DanmakuLabel.gd` | 飘屏弹幕 Label |
+| `ScPanel` | `script/livestream/ScPanel.gd` | SC 面板 |
+| `GiftEffect` | `script/livestream/GiftEffect.gd` | 礼物特效 |
+| `GiftCatalogResource` | `script/livestream/resources/GiftCatalogResource.gd` | 礼物目录 Resource |
+| `GiftTypeResource` | `script/livestream/resources/GiftTypeResource.gd` | 单个礼物 Resource |
 
-## 配置文件
+### 观众层
+
+| 类 | 脚本 | 职责 |
+|----|------|------|
+| `AudienceEventHub` | `script/audience/AudienceEventHub.gd` | 直播间内部观众事件入口，连接子源并广播主播回复 |
+| `AudienceDirector` | `script/audience/AudienceDirector.gd` | 观众调度入口：消费校验、主播触发、会话统计、事件路由 |
+| `AudienceModelSelector` | `script/audience/AudienceModelSelector.gd` | 按 `performance_level` 选择最低满足模型 |
+| `AudienceEvent` | `script/audience/events/AudienceEvent.gd` | 观众输入事件上下文 |
+| `AudienceEventResult` | `script/audience/events/AudienceEventResult.gd` | 观众 LLM 行动结果 |
+| `AudienceGroupManager` | `script/audience/groups/AudienceGroupManager.gd` | 加载群体 Profile，实例化/提交群体事件 |
+| `AudienceGroupCharacter` | `script/audience/groups/AudienceGroupCharacter.gd` | LLM 驱动的群体意识角色 |
+| `RankedViewerManager` | `script/audience/ranked_viewers/RankedViewerManager.gd` | 加载榜上观众 Profile，提交榜上观众事件 |
+| `RankedViewerCharacter` | `script/audience/ranked_viewers/RankedViewerCharacter.gd` | LLM 驱动的持久粉丝人格 |
+| `RankedViewerWallet` | `script/audience/ranked_viewers/RankedViewerWallet.gd` | 钱包、预算、消费触发、金额校准 |
+| `RankedViewerAction` | `script/audience/ranked_viewers/RankedViewerAction.gd` | 榜上观众行动意图 |
+| `StreamSessionStats` | `script/audience/session/StreamSessionStats.gd` | 直播会话统计 |
+| `StreamStatsSnapshot` | `script/audience/session/StreamStatsSnapshot.gd` | 会话统计快照 |
+| `AudienceGroupProfileResource` | `script/audience/resources/AudienceGroupProfileResource.gd` | 群体观众配置 |
+| `RankedViewerProfileResource` | `script/audience/resources/RankedViewerProfileResource.gd` | 榜上观众配置 |
+| `AudienceSessionConfigResource` | `script/audience/resources/AudienceSessionConfigResource.gd` | 会话触发窗口、主播触发策略、优先级 |
+
+## LLM Function Calling 工具
+
+| 工具名 | 脚本 | 功能 |
+|--------|------|------|
+| `set_expression` | `script/vtuber/tools/SetExpressionTool.gd` | 切换表情（`exp_01` ~ `exp_08`） |
+| `set_motion` | `script/vtuber/tools/SetMotionTool.gd` | 播放动作（Idle/默认组，优先级 0-3） |
+| `set_parameters` | `script/vtuber/tools/SetParametersTool.gd` | 微调 Live2D 参数（眼部、眉毛、嘴型、头部旋转） |
+| `submit_audience_group_reaction` | `script/audience/tools/SubmitAudienceGroupReactionTool.gd` | 群体观众提交弹幕/反应结果 |
+| `submit_ranked_viewer_action` | `script/audience/tools/SubmitRankedViewerActionTool.gd` | 榜上观众提交 message / sc / gift / follow 行动 |
+
+## 直播事件与优先级
+
+`LiveStream._on_audience_event_received()` 按 `metadata.type` 分发事件。
+
+| 类型 | 说明 | 主播触发 |
+|------|------|----------|
+| `player` | 本地玩家输入，渲染为青色弹幕 | 总是触发，默认优先级 30 |
+| `sc` | 醒目留言，渲染 SC、弹幕并增加好感度 | 由 `metadata.anchor_trigger` / session config 决定 |
+| `gift` | 礼物事件，渲染礼物特效并增加好感度 | 由 `metadata.anchor_trigger` / session config 决定 |
+| `follow` | 关注事件 | 由 `metadata.anchor_trigger` / session config 决定 |
+| `core_viewer` | 榜上观众普通消息 | 由 `metadata.anchor_trigger` / session config 决定 |
+| `normal` | 普通弹幕 | 默认不触发，除非 metadata 指定 |
+
+主播队列由 `AnchorRuntime` 维护，优先级数值越大越先处理。当前配置中玩家输入通常为 30，SC 默认主播优先级来自 `AudienceSessionConfigResource.sc_anchor_priority`，礼物/关注/普通榜上观众消息由会话配置控制。
+
+## 配置文件与资源
 
 | 文件 | 用途 | 入库 |
 |------|------|------|
-| `config/model_setting.cfg` | Provider 注册、模型配置、默认值 | 是 |
-| `config/model_secrets.local.cfg` | API 密钥 | **否**（gitignore） |
-| `resources/vtuber/default_vtuber_config.tres` | VTuber 角色设定、控制模型配置、系统提示词 | 是 |
-| `resources/livestream/gifts/default_gift_catalog.tres` | 礼物类型目录（名称、价格、好感度、图标） | 是 |
-| `resources/audience/groups/*.tres` | 观众群体 Profile（权重、阈值、触发规则） | 是 |
-| `resources/audience/ranked_viewers/*.tres` | 榜上观众 Profile（属性、钱包配置） | 是 |
-| `resources/audience/session/default_session.tres` | 直播会话配置（触发阈值、优先级、经济参数） | 是 |
+| `config/model_setting.cfg` | Provider、模型、`performance_level`、`max_context`、`max_concurrent` | 是 |
+| `config/model_secrets.local.cfg` | API 密钥 | 否，绝对不能提交 |
+| `.mcp.json` | 通用 MCP 客户端配置，`godot` 使用 `streamable-http` 指向 `http://localhost:9080/mcp` | 是 |
+| `.codex/config.toml` | Codex MCP 配置，`godot` 使用 `streamableHttp` 指向同一地址 | 是 |
+| `.gutconfig.json` | GUT 测试目录与递归配置 | 是 |
+| `resources/vtuber/default_vtuber_config.tres` | 主播角色设定、对话模型、控制模型、系统提示词 | 是 |
+| `resources/livestream/gifts/default_gift_catalog.tres` | 礼物目录 | 是 |
+| `resources/livestream/gifts/*.tres` | 单个礼物类型（heart/star/rocket/gift_box） | 是 |
+| `resources/audience/groups/*.tres` | 群体观众 Profile（appearance/dialogue/gameplay） | 是 |
+| `resources/audience/ranked_viewers/*.tres` | 榜上观众 Profile（持久人格、钱包配置） | 是 |
+| `resources/audience/session/default_session.tres` | 会话触发窗口、主播触发策略、经济参数 | 是 |
 
-## 开发约束
+当前模型配置：
 
-- **API 密钥**：绝对不提交 `config/model_secrets.local.cfg`，密钥仅存于本地
-- **Live2D 资源**：模型文件在 `assets/model3/`，通过 gd_cubism GDExtension 加载
-- **场景文件 (.tscn)**：结构复杂，优先使用 Godot MCP Native 的场景/节点工具操作，避免手动编辑
-- **Godot 验证协议**：场景、节点、运行、截图、调试输出优先走 Godot MCP Native；仅在 MCP 不满足前置条件、CI 批处理、无编辑器环境、或用户明确要求时使用 headless Godot，并在结果中说明 fallback 原因
-- **编辑器 vs 运行时**：`BaseAICharacter` 使用 `@tool`，`Engine.is_editor_hint()` 区分编辑器和运行时逻辑
-- **上下文压缩**：FIFO 删除最早消息（保留 system_prompt），以模型硬限制和角色软限制中较小值为准
-- **并发控制**：LLM 请求全局并发限制（默认 3），溢出进入优先级队列
+- 默认 Provider：`deepseek`
+- 全局并发：`max_concurrent=3`
+- `deepseek.deepseek-v4-flash`：`performance_level=4`
+- `deepseek.deepseek-v4-pro`：`performance_level=5`
+- `openrouter.z-ai/glm-4.5-air`：`performance_level=2`
+- `openrouter.nvidia/nemotron-3-nano-30b-a3b`：`performance_level=2`
+- `openrouter.openai/gpt-oss-20b`：`performance_level=1`
+
+## Godot MCP Native
+
+项目使用 `addons/godot_mcp` 中的 Godot MCP Native 插件作为编辑器侧 MCP 服务。插件通过 `res://addons/godot_mcp/plugin.cfg` 启用，本仓库当前 HTTP 地址为 `http://localhost:9080/mcp`，配置见 `.mcp.json` 和 `.codex/config.toml`。
+
+重要状态：**Godot MCP Native 在本项目中是可用能力**。如果当前 Codex 会话没有暴露 `mcp__godot__*` 工具，优先判断为 Codex 侧工具暴露 bug 或会话桥接问题，不要直接下结论说 Godot MCP 不可用。需要先确认 Godot 编辑器已打开本项目、插件已启用、`http://localhost:9080/mcp` 可访问；必要时通过 MCP HTTP `tools/list` 或客户端配置排查。只有在确认编辑器/插件/端口确实不可用后，才记录 MCP 不可用并选择 fallback。
+
+MCP 使用规则：
+
+- 场景、节点、Inspector 属性、编辑器运行、截图、调试日志优先走 Godot MCP Native。
+- 每次使用前以当前会话实际暴露的 `mcp__godot__*` 工具为准；不要把 README 或其他客户端的工具名当作硬前置。
+- 常见能力可能覆盖 `get_project_info`、`get_scene_tree`、`create_node`、`update_node_property`、`read_script`、`modify_script`、`create_scene`、`save_scene`、`run_project`、`get_editor_logs` 等；实际命名可能在 MCP 客户端中显示为 snake_case 或 kebab-case。
+- 若需要的 MCP 能力不存在，记录缺口，再选择文件编辑、手动编辑器检查或 headless Godot fallback。
+- `headless Godot` 主要用于 CI 批处理、导入、GUT、覆盖率脚本，或 MCP 前置条件不满足时的 fallback。
+
+## 测试与验证
+
+- 框架：GUT（`addons/gut/`）
+- 配置：`.gutconfig.json`
+- 测试目录：`test/unit/`、`test/integration/`，`include_subdirs=true`
+- 常规运行：`godot -d -s --path "$PWD" addons/gut/gut_cmdln.gd`
+- 覆盖率门禁：`tools/test_coverage.gd`
+- 覆盖率运行：`godot -d -s --path "$PWD" tools/test_coverage.gd`
+
+`tools/test_coverage.gd` 使用项目内文件级覆盖率度量：扫描 `res://script/**/*.gd`，再从测试文件中收集显式出现的 `res://script/...` 路径，阈值为 `90.0%`。新增测试时保持精确的 `res://script/...` 字面路径，避免覆盖率脚本漏计。
 
 ## Skill 决策矩阵
 
 | Skill | 适用场景 |
 |-------|---------|
 | `godot-interactive` | 场景/节点/运行验证/截图/调试输出；优先 Godot MCP Native，先检查当前 MCP 工具面 |
-| `godot-scene-design` | 设计场景层级、节点类型、布局结构；只产出设计意图，实际 .tscn 创建或修改交给 Godot MCP Native |
-| `godot-gdscript-guide` | 编写或审查 GDScript 代码（命名、类型、信号、反模式）；不负责场景结构编辑 |
-| `godot-gut-test` | 仅当用户明确要求写测试、跑测试、GUT、单元测试或集成测试时使用；若用户要求“不要写 test/不用写 test”，不得新增测试任务 |
+| `godot-scene-design` | 设计场景层级、节点类型、布局结构；实际 `.tscn` 创建或修改交给 Godot MCP Native |
+| `godot-gdscript-guide` | 编写或审查 GDScript 代码（命名、类型、信号、反模式） |
+| `godot-gut-test` | 仅当用户明确要求写测试、跑测试、GUT、单元测试或集成测试时使用 |
 | `godot-shader` | 编写或修改 Shader（2D/3D 效果、后处理） |
 | `cuicuisha-plan-docs` | 编写 `docs/superpowers/plans/` 实施计划；中文 plan、Superpowers 结构、MCP 优先验证与无测试约束 |
 
-## 测试
+## 开发约束
 
-- 框架：GUT（`addons/gut/`）
-- 运行：`godot -d -s --path "$PWD" addons/gut/gut_cmdln.gd`
-- 测试目录：`test/unit/`、`test/integration/`
-
-## MCP
-
-- Godot MCP Native 插件已替换旧版 `godot-mcp`；不要再依赖 `MCPGameBridge` autoload、`game_bridge/` 路径、WebSocket `6550` 或 `npx @coding-solo/godot-mcp`。
-- 本仓库当前 Native 插件默认 HTTP 地址为 `http://localhost:9080/mcp`，`.mcp.json` 使用该地址连接；若后续按上游 README 改为其他端口，需同步插件 `http_port`、`.mcp.json` 和本节说明。
-- 使用前需 Godot 编辑器打开项目且插件已启用。若 MCP 客户端不能直连 HTTP，需要按客户端要求使用 `streamableHttp` 或 `mcp-remote` 适配。
-- 每次使用前以当前会话实际暴露的 `mcp__godot__*` 工具为准；不要把旧版、上游 README、或其他客户端的工具名当作硬前置。
-- Native 常见能力覆盖 `get_project_info`、`get_scene_tree`、`create_node`、`update_node_property`、`read_script`、`modify_script`、`create_scene`、`save_scene`、`run_project`、`get_editor_logs` 等；实际命名可能在 MCP 客户端中显示为 snake_case 或 kebab-case。
-- 若需要的 MCP 能力不存在，记录缺口并选择文件编辑、手动编辑器检查或 headless fallback。
+- **API 密钥**：绝对不提交 `config/model_secrets.local.cfg`。
+- **Live2D 资源**：模型文件在 `assets/model3/`，通过 `gd_cubism` GDExtension 加载。
+- **场景文件**：`.tscn` 结构复杂，优先使用 Godot MCP Native 操作和验证。
+- **MCP 优先**：场景、节点、运行、截图、调试输出优先走 Godot MCP Native；headless Godot 是 fallback 或批处理验证工具。
+- **编辑器 vs 运行时**：`BaseAICharacter`、`VtuberCharacter`、`AudienceGroupCharacter`、`RankedViewerCharacter` 使用 `@tool`，运行时逻辑需用 `Engine.is_editor_hint()` 保护。
+- **上下文压缩**：`BaseAICharacter.compress_history()` FIFO 删除较早消息，保留 system prompt，以模型硬限制和角色软限制中较小值为准。
+- **并发控制**：LLM 请求全局并发限制默认 3，溢出进入优先级队列。
+- **Function Calling**：观众与 Live2D 工具都复用 `LLMTool` / `LLMToolCall`，不要另起工具协议。
+- **观众系统**：复用 `BaseAICharacter`、`LLMConnect`、`performance_level`、现有 managers/resources；不要另建平行 LLM 门户或模型等级。
+- **主播完成门**：不要绕过 `presentation_completed` 推进主播队列；否则会破坏表情、字幕和下一条消息的时序。
+- **文档计划**：Superpowers plan/spec 放在 `docs/superpowers/plans/` 和 `docs/superpowers/specs/`，中文说明优先。
+- **测试约束**：用户说“不要写 test / 不用写 test / no tests”时，不新增 GUT 或覆盖率任务。

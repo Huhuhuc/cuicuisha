@@ -81,6 +81,10 @@ func _process(_delta: float) -> void:
 ## [param tools] 本次请求携带的工具列表，由角色传入。
 ## [param provider_name] 指定 provider 名称，空则使用全局默认。
 ## [param model_name] 指定模型名称，空则使用该 provider 的默认模型。
+## [param tool_choice_override] 指定工具选择策略，可为 auto/required/none 或具体 function name。
+## [param complete_after_tool_calls] 为 true 时工具执行后直接完成，不再重入请求。
+## [param response_format_mode] text/json_object/json_schema，默认 text。
+## [param json_schema] json_schema 模式下透传的 schema payload。
 ## 返回可用于取消/查询的请求对象；Provider 或模型未找到时返回 [null]。
 ## 删除条件：当对话请求接口被重构或替换为更高级的抽象层时。
 func start_chat(
@@ -92,6 +96,10 @@ func start_chat(
 	tools: Array[LLMTool] = [],
 	provider_name: String = "",
 	model_name: String = "",
+	tool_choice_override: Variant = null,
+	complete_after_tool_calls: bool = false,
+	response_format_mode: String = "text",
+	json_schema: Dictionary = {},
 ) -> LLMRequest:
 	# 解析 provider：空则使用默认
 	var pname: String = provider_name
@@ -118,7 +126,22 @@ func start_chat(
 		return null
 
 	var req: LLMRequest = LLMRequest.new()
-	req._init_request(self, messages, tools, stream, on_chunk, on_complete, on_error, priority, provider, mname)
+	req._init_request(
+		self,
+		messages,
+		tools,
+		stream,
+		on_chunk,
+		on_complete,
+		on_error,
+		priority,
+		provider,
+		mname,
+		tool_choice_override,
+		complete_after_tool_calls,
+		response_format_mode,
+		json_schema
+	)
 
 	if _active_requests.size() < max_concurrent:
 		_active_requests.append(req)

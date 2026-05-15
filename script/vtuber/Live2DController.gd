@@ -13,14 +13,12 @@ signal expression_started(expression_id: String)
 
 const DEFAULT_CONTROL_SYSTEM_PROMPT: String = "你是一个虚拟主播的表情与动作控制专家。根据角色正在说的话调用工具控制表情和动作。必须优先调用 set_expression 选择一个表情；可按需调用 set_motion 和 set_parameters；回复只需调用工具，不需要输出其他文本。"
 
-@export var character_config: VtuberCharacterConfigResource
-
 var _model: GDCubismUserModel
 var _llm: LLMConnect
-var _provider: String
-var _model_name: String
-var _context_rounds: int
-var _system_prompt: String
+var _provider: String = ""
+var _model_name: String = ""
+var _context_rounds: int = 2
+var _system_prompt: String = DEFAULT_CONTROL_SYSTEM_PROMPT
 var _tools: Array[LLMTool] = []
 var _current_request = null
 var _retry_count: int = 0
@@ -41,7 +39,7 @@ func _on_cubism_init(model: GDCubismUserModel) -> void:
 	_model = model
 	_llm = Engine.get_main_loop().root.get_node("/root/LLM")
 
-	_apply_character_config()
+	_ensure_control_defaults()
 
 	# 注册工具
 	_tools.clear()
@@ -52,21 +50,24 @@ func _on_cubism_init(model: GDCubismUserModel) -> void:
 	_initialized = true
 
 
-## 应用角色配置 Resource 到控制参数（Provider、模型、上下文轮数、提示词）。
-## 配置缺失或提示词为空时使用内置默认控制提示词。
-## 删除条件：当控制配置应用逻辑与 VtuberCharacter 合并或迁移到统一配置管理器时。
-func _apply_character_config() -> void:
+## 接收主播逻辑节点注入的控制配置。
+## 删除条件：当控制配置迁移到专用运行时配置节点时。
+func configure_from_character_config(config: VtuberCharacterConfigResource) -> void:
 	_provider = ""
 	_model_name = ""
 	_context_rounds = 2
-	_system_prompt = ""
-	if character_config != null:
-		_provider = character_config.control_provider
-		_model_name = character_config.control_model
-		_context_rounds = character_config.context_rounds
-		_system_prompt = character_config.control_system_prompt
-	else:
-		push_warning("[Live2DController] 缺少角色配置 Resource，使用默认控制提示词")
+	_system_prompt = DEFAULT_CONTROL_SYSTEM_PROMPT
+	if config != null:
+		_provider = config.control_provider
+		_model_name = config.control_model
+		_context_rounds = config.context_rounds
+		_system_prompt = config.control_system_prompt
+	_ensure_control_defaults()
+
+
+## 补齐控制配置默认值。
+## 删除条件：当控制配置迁移到专用运行时配置节点时。
+func _ensure_control_defaults() -> void:
 	if _system_prompt.strip_edges() == "":
 		_system_prompt = DEFAULT_CONTROL_SYSTEM_PROMPT
 		push_warning("[Live2DController] control_prompt.system_prompt 为空，使用内置默认控制提示词")

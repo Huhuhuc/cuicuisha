@@ -2,6 +2,7 @@ extends GutTest
 
 const COVERED_SCRIPTS: Array[String] = [
 	"res://script/livestream/LiveStream.gd",
+	"res://script/livestream/AnchorRuntime.gd",
 	"res://script/vtuber/Live2DController.gd",
 	"res://script/vtuber/resources/VtuberCharacterConfigResource.gd",
 ]
@@ -19,23 +20,80 @@ class FakeVtuber:
 		submitted.append(content)
 
 
-func test_livestream_queue_is_serial() -> void:
-	var live: LiveStream = autofree(LiveStream.new())
-	var fake: FakeVtuber = autofree(FakeVtuber.new())
-	live.vtuber = fake
-	live.subtitle_area = autofree(Label.new())
+class FakeAudienceEvents:
+	extends AudienceEventHub
 
-	live._enqueue_llm("A", "one", 1)
-	live._enqueue_llm("B", "two", 10)
+	var replies: Array[String] = []
+
+	func notify_anchor_reply(full_text: String) -> void:
+		replies.append(full_text)
+
+
+func test_anchor_runtime_queue_is_serial() -> void:
+	var runtime: AnchorRuntime = autofree(AnchorRuntime.new())
+	var fake: FakeVtuber = autofree(FakeVtuber.new())
+	runtime.anchor_character = fake
+	runtime._connect_anchor_character_signals()
+
+	runtime.enqueue_anchor_message("A", "one", 1)
+	runtime.enqueue_anchor_message("B", "two", 10)
 
 	assert_eq(fake.submitted.size(), 1)
 	assert_string_contains(fake.submitted[0], "A: one")
-	assert_eq(live._message_queue.size(), 1)
+	assert_eq(runtime._message_queue.size(), 1)
 
-	live._on_vtuber_presentation_completed("reply")
+	fake.presentation_completed.emit("reply")
 
 	assert_eq(fake.submitted.size(), 2)
 	assert_string_contains(fake.submitted[1], "B: two")
+
+
+func test_anchor_runtime_notifies_audience_when_reply_completes() -> void:
+	var runtime: AnchorRuntime = autofree(AnchorRuntime.new())
+	var fake: FakeVtuber = autofree(FakeVtuber.new())
+	var audience: FakeAudienceEvents = autofree(FakeAudienceEvents.new())
+	runtime.anchor_character = fake
+	runtime.audience_events = audience
+	runtime._connect_anchor_character_signals()
+	watch_signals(runtime)
+
+	runtime.enqueue_anchor_message("A", "one", 1)
+	fake.presentation_completed.emit("谢谢")
+
+	assert_signal_emitted(runtime, "anchor_reply_completed")
+	assert_eq(audience.replies, ["谢谢"])
+
+
+func test_anchor_runtime_error_unlocks_queue_and_reports_subtitle_error() -> void:
+	var runtime: AnchorRuntime = autofree(AnchorRuntime.new())
+	var fake: FakeVtuber = autofree(FakeVtuber.new())
+	runtime.anchor_character = fake
+	runtime._connect_anchor_character_signals()
+	watch_signals(runtime)
+
+	runtime.enqueue_anchor_message("A", "one", 1)
+	runtime.enqueue_anchor_message("B", "two", 10)
+	fake.response_error.emit("bad")
+
+	assert_signal_emitted(runtime, "subtitle_error")
+	assert_eq(fake.submitted.size(), 2)
+	assert_string_contains(fake.submitted[1], "B: two")
+
+
+func test_anchor_runtime_handles_audience_event_triggers() -> void:
+	var runtime: AnchorRuntime = autofree(AnchorRuntime.new())
+	var fake: FakeVtuber = autofree(FakeVtuber.new())
+	runtime.anchor_character = fake
+	runtime._connect_anchor_character_signals()
+
+	runtime.handle_audience_event("普通观众", "路过", {"type": "normal"})
+	runtime.handle_audience_event("我", "你好", {"type": "player", "priority": 30})
+	runtime.handle_audience_event("榜一", "辛苦了", {"type": "core_viewer", "anchor_trigger": true, "anchor_priority": 15})
+
+	assert_eq(fake.submitted.size(), 1)
+	assert_string_contains(fake.submitted[0], "我: 你好")
+	assert_eq(runtime._message_queue.size(), 1)
+	assert_eq(runtime._message_queue[0].user, "榜一")
 
 
 func test_control_context_does_not_duplicate_current_assistant() -> void:

@@ -19,6 +19,16 @@ func _ready() -> void:
 	_connect_child_sources()
 
 
+## 供外部（如 LiveStream）直接发布观众事件的公共接口。
+## 内部直接发射 audience_event_received 信号，绕过子源链路。
+## [param user] 观众昵称
+## [param text] 事件文本内容
+## [param metadata] 事件元数据
+## 删除条件：当外部事件发布改为统一的 EventBus 时。
+func publish_event(user: String, text: String, metadata: Dictionary) -> void:
+	audience_event_received.emit(user, text, metadata)
+
+
 ## 通知所有子节点（拥有 receive_anchor_reply 方法）主播回复已完成。
 ## [param full_text] 主播回复的完整文本
 ## 删除条件：当主播回复通知改为由独立信号或事件总线分发时。
