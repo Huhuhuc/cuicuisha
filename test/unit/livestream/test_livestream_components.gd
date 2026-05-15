@@ -8,7 +8,7 @@ const COVERED_SCRIPTS: Array[String] = [
 	"res://script/livestream/ScPanel.gd",
 ]
 
-const ScPanelScene := preload("res://scene/ScPanel.tscn")
+const ScPanelScene := preload("res://scene/prefab/ScPanel.tscn")
 
 
 func test_danmaku_label_setup_applies_text_color_and_start_position() -> void:

@@ -220,7 +220,6 @@ unique_name_in_owner = true
 script = ExtResource("14_vtuber_character")
 character_config = ExtResource("16_vtuber_config")
 live2d_controller_path = NodePath("../../主布局/左侧面板/直播画面/虚拟主播/GDCubismUserModel/Live2dController")
-debug_log = true
 current_provider = ""
 current_model = ""
 

@@ -127,7 +127,7 @@ func _spawn_danmaku(text: String, color: Color) -> void:
 ## [param amount] SC 金额
 ## 删除条件：当 SC 面板改为对象池复用模式时。
 func _render_sc(user: String, text: String, amount: int) -> void:
-	var panel: ScPanel = preload("res://scene/ScPanel.tscn").instantiate()
+	var panel: ScPanel = preload("res://scene/prefab/ScPanel.tscn").instantiate()
 	sc_msg_area.add_child(panel)
 	panel.setup(user, text, amount)
 
@@ -147,7 +147,7 @@ func _render_gift(user: String, gift_id: String) -> void:
 	_add_affection(gift.affection)
 	_render_chat_line(user, "赠送了%s" % gift.display_name, Color(1.0, 0.5, 0.9))
 
-	var effect: GiftEffect = preload("res://scene/GiftEffect.tscn").instantiate()
+	var effect: GiftEffect = preload("res://scene/prefab/GiftEffect.tscn").instantiate()
 	barrage_overlay.add_child(effect)
 	effect.setup(gift.icon_path, gift.price, barrage_overlay.size)
 
