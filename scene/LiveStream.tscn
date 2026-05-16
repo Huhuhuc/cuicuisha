@@ -224,7 +224,6 @@ current_provider = ""
 current_model = ""
 
 [connection signal="audience_event_received" from="观众事件" to="." method="_on_audience_event_received"]
-[connection signal="audience_event_received" from="观众事件" to="主播运行时" method="handle_audience_event"]
 [connection signal="subtitle_error" from="主播运行时" to="." method="_on_anchor_subtitle_error"]
 [connection signal="subtitle_requested" from="主播运行时" to="." method="_on_anchor_subtitle_changed"]
 [connection signal="subtitle_changed" from="主播运行时/主播角色" to="." method="_on_anchor_subtitle_changed"]

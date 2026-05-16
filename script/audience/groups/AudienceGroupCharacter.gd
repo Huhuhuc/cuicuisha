@@ -21,6 +21,11 @@ var _pending_tool_result: AudienceEventResult = null
 var tool_failure_count: int = 0
 var _tool_failure_backoff_until_msec: int = 0
 
+## LLM 自生成的观众名字，首次工具调用时保存。
+## 为空时回退到 display_name。
+## 删除条件：当观众名字改为外部配置或由 LLM 每次重新生成时。
+var llm_speaker_name: String = ""
+
 
 ## 初始化群体角色：构建系统提示词并调用父类就绪逻辑。
 ## 编辑器模式下跳过运行时初始化。
@@ -43,8 +48,12 @@ func submit_audience_event(event: AudienceEvent, priority: int = -1) -> void:
 		return
 	var request_priority := message_priority if priority < 0 else priority
 	_pending_tool_result = null
+	var user_message := ""
+	if event.livestream_context != "":
+		user_message += "当前直播间状态：%s\n" % event.livestream_context
+	user_message += JSON.stringify(event.to_llm_context())
 	send_message(
-		JSON.stringify(event.to_llm_context()),
+		user_message,
 		request_priority,
 		false,
 		true
@@ -63,7 +72,7 @@ func _on_complete(full_text: String, finish_reason: String, usage: Dictionary) -
 		return
 	tool_failure_count = 0
 	_tool_failure_backoff_until_msec = 0
-	if LLM.log_level >= LLM.LogLevel.SIMPLE:
+	if LLM.log_level >= LLM.LogLevel.VERBOSE:
 		var samples: Array = _pending_tool_result.metadata.get("sample_messages", [])
 		var mood: String = _pending_tool_result.metadata.get("mood", "?")
 		var activity: String = _pending_tool_result.metadata.get("activity", "?")
@@ -75,7 +84,7 @@ func _on_complete(full_text: String, finish_reason: String, usage: Dictionary) -
 ## 拼接 persona_prompt 与 preference_prompt，附加强制 Tool Call 指令和示例。
 ## 删除条件：当系统提示词构建逻辑迁移到外部资源或配置驱动时。
 func _build_system_prompt() -> String:
-	return "%s\n%s\n你必须且只能调用 submit_audience_group_reaction 工具提交群体反应，禁止输出任何普通文本、解释或 markdown。sample_messages 必须包含 2-5 条非空短弹幕，每条像真实直播间观众发言，不要编号，不要写候选说明。\n示例：{\"reaction_type\":\"chat\",\"mood\":\"positive\",\"activity\":\"normal\",\"sample_messages\":[\"哈哈哈\",\"太好笑了吧\",\"确实\"],\"representative_question\":\"\",\"reason\":\"被主播逗笑\"}" % [
+	return "%s\n%s\n你必须且只能调用 submit_audience_group_reaction 工具提交群体反应，禁止输出普通文本、解释或 markdown。sample_messages 必须包含 2-5 条非空短弹幕，每条像真实直播间观众发言，不要编号，不要写候选说明。\n你生成的弹幕必须与当前直播间状态一致。如果主播正在互动中，弹幕应反映围观、搭话、跟风等状态，而非与实际场景矛盾的内容。\n第一次调用工具时，在 speaker_name 字段为你自己起一个 2-4 字的观众网名（风格应与你的群体人格匹配）。之后每次调用都使用同一个名字。\n示例：{\"reaction_type\":\"chat\",\"mood\":\"positive\",\"activity\":\"normal\",\"sample_messages\":[\"哈哈哈\",\"太好笑了吧\",\"确实\"],\"representative_question\":\"\",\"reason\":\"被主播逗笑\"}" % [
 		persona_prompt,
 		preference_prompt,
 	]
@@ -92,6 +101,9 @@ func _register_audience_tool() -> void:
 ## 删除条件：当工具执行结果改由统一 Action Store 承载时。
 func _on_group_tool_result(result: AudienceEventResult) -> void:
 	_pending_tool_result = result
+	var speaker_name := str(result.metadata.get("speaker_name", "")).strip_edges()
+	if not speaker_name.is_empty() and llm_speaker_name.is_empty():
+		llm_speaker_name = speaker_name
 
 
 ## 记录工具调用协议失败并进入短退避，下一轮 tick 仍可恢复调度。

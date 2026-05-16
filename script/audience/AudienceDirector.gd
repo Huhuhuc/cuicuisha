@@ -103,6 +103,7 @@ func dispatch_group_event(group_id: String, event: AudienceEvent, profile: Audie
 	var character := group_manager.get_group(group_id)
 	if character == null:
 		return
+	event.livestream_context = _build_livestream_context()
 	group_manager.submit_to_group(group_id, event, priority)
 
 
@@ -131,7 +132,20 @@ func dispatch_ranked_viewer_event(
 		return
 	if not viewer.wallet.should_trigger_llm(event_intensity, parasocial_affinity, affection, loyalty, now_seconds):
 		return
+	event.livestream_context = _build_livestream_context()
 	ranked_viewer_manager.submit_to_viewer(viewer_id, event, viewer.wallet.to_llm_budget_labels(), priority)
+
+
+## 根据主播上下文构建直播间状态摘要。
+## 返回简短的中文描述（1-2 句话），供群体和榜上观众感知。
+## 删除条件：当直播间状态感知改为独立事件源时。
+func _build_livestream_context() -> String:
+	if active_anchor_context.is_empty():
+		return "直播间安静，主播在待机中"
+	var viewer_id := str(active_anchor_context.get("viewer_id", ""))
+	if viewer_id != "":
+		return "主播正在和%s互动中" % viewer_id
+	return "主播正在直播中"
 
 
 ## 将已发布结果应用到会话统计（关注、礼物、SC）。
@@ -270,12 +284,24 @@ func _queue_atmosphere_messages(result: AudienceEventResult) -> bool:
 		metadata["sample_count"] = cleaned_messages.size()
 		metadata["anchor_trigger"] = false
 		_atmosphere_queue.append({
-			"user": result.viewer_name,
+			"user": _get_atmosphere_speaker_name(result),
 			"text": cleaned_messages[i],
 			"metadata": metadata,
 		})
 	_publish_next_atmosphere_message()
 	return true
+
+
+## 获取氛围弹幕的发布用户名，优先使用 LLM 自生成的名字。
+## [param result] 观众事件结果。
+## 删除条件：当观众名字改为由外部配置或统一名字服务管理时。
+func _get_atmosphere_speaker_name(result: AudienceEventResult) -> String:
+	var group_id := str(result.metadata.get("audience_group", ""))
+	if group_id != "" and group_manager != null:
+		var character := group_manager.get_group(group_id)
+		if character != null and character.llm_speaker_name != "":
+			return character.llm_speaker_name
+	return result.viewer_name
 
 
 ## 发布下一条氛围弹幕，并在队列未空时启动短间隔 timer。

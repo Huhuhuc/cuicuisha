@@ -21,6 +21,7 @@ extends Control
 @onready var send_button: Button = %发送按钮
 @onready var gift_button: Button = %送礼按钮
 @onready var audience_events: AudienceEventHub = %观众事件
+@onready var anchor_runtime: AnchorRuntime = %主播运行时
 
 @export var gift_catalog: GiftCatalogResource
 
@@ -94,6 +95,64 @@ func _on_audience_event_received(user: String, text: String, metadata: Dictionar
 		_:
 			_render_chat_line(user, text, Color.WHITE)
 			_spawn_danmaku(text, Color.WHITE)
+	_log_audience_transcript(user, text, metadata)
+	if not bool(metadata.get("atmosphere", false)) and anchor_runtime != null:
+		anchor_runtime.buffer_audience_event(user, text, metadata)
+
+
+## SIMPLE 日志模式下输出观众文字稿。
+## [param user] 发言人名称。
+## [param text] 原始事件文本。
+## [param metadata] 事件元数据。
+## 删除条件：当日志系统迁移到统一结构化 logger 时。
+func _log_audience_transcript(user: String, text: String, metadata: Dictionary) -> void:
+	if LLM.log_level < LLM.LogLevel.SIMPLE:
+		return
+	var line := _format_audience_transcript_line(user, text, metadata)
+	if line != "":
+		print(line)
+
+
+## 将观众事件格式化为直播文字稿行。
+## 返回格式为 [code]发言人: 内容[/code]，不添加额外日志前缀。
+## [param user] 发言人名称。
+## [param text] 原始事件文本。
+## [param metadata] 事件元数据。
+## 删除条件：当日志系统迁移到统一结构化 logger 时。
+func _format_audience_transcript_line(user: String, text: String, metadata: Dictionary) -> String:
+	var speaker := user.strip_edges()
+	if speaker == "":
+		speaker = "观众"
+	var event_type := str(metadata.get("type", "normal"))
+	var content := text.strip_edges()
+	match event_type:
+		"sc":
+			var sc_amount := int(metadata.get("amount", 0))
+			content = "[SC %d] %s" % [sc_amount, content] if sc_amount > 0 else "[SC] %s" % content
+		"gift":
+			var gift_id := str(metadata.get("gift_id", content)).strip_edges()
+			if gift_id == "":
+				gift_id = "礼物"
+			var gift_amount := int(metadata.get("amount", metadata.get("count", 1)))
+			content = "送出 %s x%d" % [gift_id, maxi(gift_amount, 1)]
+		"follow":
+			content = "关注了直播间"
+	if content == "":
+		return ""
+	return _format_transcript_lines(speaker, content)
+
+
+## 为可能包含多行的内容补齐每行发言人前缀。
+## [param speaker] 发言人名称。
+## [param content] 发言内容。
+## 删除条件：当日志系统迁移到统一结构化 logger 时。
+func _format_transcript_lines(speaker: String, content: String) -> String:
+	var result: Array[String] = []
+	for raw_line: String in content.split("\n"):
+		var line := raw_line.strip_edges()
+		if line != "":
+			result.append("%s: %s" % [speaker, line])
+	return "\n".join(result)
 
 
 ## 渲染右侧弹幕列表中的一行消息，并自动滚动到底部。

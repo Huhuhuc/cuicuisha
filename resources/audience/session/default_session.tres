@@ -21,3 +21,4 @@ default_anchor_priority = 10
 sc_anchor_priority = 20
 gift_anchor_priority = 12
 follow_anchor_priority = 12
+audience_response_threshold = 5

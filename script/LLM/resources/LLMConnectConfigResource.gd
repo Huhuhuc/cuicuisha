@@ -5,12 +5,12 @@ class_name LLMConnectConfigResource
 extends Resource
 
 
-## 日志输出级别。SILENT 仅 warning/error，SIMPLE 含关键信息，VERBOSE 输出全部请求细节。
+## 日志输出级别。SILENT 仅 warning/error，SIMPLE 输出直播文字稿与关键错误，VERBOSE 输出全部请求和内部调试细节。
 enum LogLevel { SILENT, SIMPLE, VERBOSE }
 
 
 ## 日志输出级别。
-## [code]SILENT[/code]([code]0[/code]) 仅输出 warning/error；[code]SIMPLE[/code]([code]1[/code]) 输出请求开始/结束/耗时；[code]VERBOSE[/code]([code]2[/code]) 输出完整请求体和响应体。
+## [code]SILENT[/code]([code]0[/code]) 仅输出 warning/error；[code]SIMPLE[/code]([code]1[/code]) 输出直播文字稿与关键错误；[code]VERBOSE[/code]([code]2[/code]) 输出完整请求体、响应体和内部调试信息。
 @export var log_level: LogLevel = LogLevel.SIMPLE
 
 ## 是否使用流式传输。
