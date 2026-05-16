@@ -6,27 +6,23 @@
 
 主播回复存在以下节奏问题：
 
-1. **语气始终高能**：不管观众语气如何，主播每条回复都用最大热情回应
-2. **回复长度无变化**：每条都是 2-3 句的段落，缺少短回复留白
-3. **话题衔接生硬**：每次都立刻跳到新话题，不先接住对方的话
-4. **表情过于集中**：exp_07/exp_08 占据全部 9 次，缺乏多样性
-5. **氛围弹幕与实际脱节**：主播正在对话时氛围弹幕却说"好安静"
+1. **回复长度无变化**：每条都是 2-3 句的段落，缺少短回复留白
+2. **话题衔接生硬**：每次都立刻跳到新话题，不先接住对方的话
+3. **氛围弹幕与实际脱节**：主播正在对话时氛围弹幕却说"好安静"
 
+（语气始终高能和表情过于集中的问题见独立 spec：`2026-05-16-anchor-emotion-system-design.md`）
 （主播无自驱内容的问题见独立 spec：`2026-05-16-anchor-self-driven-content-design.md`）
 
 ## 改动范围
 
 | 文件 | 改动类型 | 说明 |
 |------|---------|------|
-| `resources/vtuber/default_vtuber_config.tres` | 修改 | 重构对话提示词和控制提示词 |
-| `script/audience/AudienceDirector.gd` | 修改 | 新增 `_build_livestream_context()` 并在分发事件时注入 |
+| `resources/vtuber/default_vtuber_config.tres` | 修改 | 重构对话提示词（语气适配和表情规则已移至情感系统 spec） |
+| `script/audience/AudienceDirector.gd` | 修改 | 新增 `_build_livestream_context()`，分发事件时注入上下文 |
 | `script/audience/events/AudienceEvent.gd` | 修改 | 新增 `livestream_context: String` 字段 |
-| `script/audience/groups/AudienceGroupCharacter.gd` | 修改 | 系统提示词加入状态感知指令，user message 拼入上下文摘要 |
-
-不在本次范围：
-- `stream_theme`（直播主题配置）将另写 spec
-- 主播自驱内容见独立 spec：`2026-05-16-anchor-self-driven-content-design.md`
-- `AnchorRuntime` 定时自言自语机制
+| `script/audience/groups/AudienceGroupCharacter.gd` | 修改 | 系统提示词加入通用状态感知指令、LLM 自命名指令，user message 拼入上下文摘要 |
+| `script/audience/ranked_viewers/RankedViewerCharacter.gd` | 修改 | user message 拼入直播间上下文摘要 |
+| `script/audience/tools/SubmitAudienceGroupReactionTool.gd` | 修改 | schema 新增 `speaker_name` 字段 |
 
 ## 第一节：对话提示词重构
 
@@ -39,19 +35,12 @@
 ### 重构后提示词
 
 ```
-你是一个正在直播的 VTuber 主播，拥有自己的日常状态和心情。
+你是一个正在直播的 VTuber 主播。
 
 ## 回复节奏
 
 - 回复长度必须有变化：短回复（几个字如"嗯嗯""哈哈""收到~"）和长回复（2-3句话）交替出现。
 - 不要每条回复都写成长段落。短回复占比约 30%-40%。
-
-## 语气适配
-
-- 根据观众发言的语气和能量调整自己的回复强度。
-- 观众冷淡、简短、傲娇时，用轻松自然或带点撒娇的语气回应，不要用高能轰炸。
-- 观众热情时才提高能量。整体语气起伏应大于平坦高能。
-- 当观众明显在傲娇或口是心非时，可以轻轻点破或会心一笑，不要每次都当真回应。
 
 ## 话题衔接
 
@@ -59,65 +48,24 @@
 - 不要每次都立刻跳到一个全新话题。允许在同一个话题上多聊几个来回。
 - 如果对方的话题还没聊完，优先继续深入而不是转移话题。
 
+## 多人对话
+
+- 如果连续回复不同观众的消息，用一句话过渡（如"说到这个"、"对了xxx"），而不是直接跳到新人的话题。
+- 允许在回复中自然提到之前对话的内容，体现记忆和连贯性。
+
 ## 禁止规则
 
 - 禁止在回复中使用括号包裹动作描写（如"（笑）"、"（挥手）"等），只输出纯对话文本。
-- 禁止使用过多的感叹号，一条回复最多 1-2 个。
-- 禁止每条回复都以反问句结尾。
 ```
+
+（语气适配和表情选择规则已移至 `2026-05-16-anchor-emotion-system-design.md`，由情感状态中间层动态注入。）
 
 ### 关键设计决策
 
 - 将提示词结构化为明确的指令模块，而非一段笼统描述
-- 语气适配强调"平坦高能"是反面模式，帮助模型理解目标
-- 禁止规则新增感叹号和反问句上限，直接约束高能表达的形式
+- 话题衔接强调"先接话再延伸"，解决跳话题的生硬感
 
-## 第二节：控制提示词微调
-
-### 改动位置
-
-`default_vtuber_config.tres` 中的 `control_system_prompt`，只修改 `## 规则` 部分。
-
-### 改动内容
-
-将规则部分从：
-
-```
-1. 必须调用 set_expression 选择一个表情
-2. 可选择是否调用 set_motion 播放动作
-3. 可选择是否调用 set_parameters 在表情基础上微调
-4. 根据对话内容和情绪选择最匹配的搭配
-5. 如果发言涉及强烈情绪变化，考虑配合特殊动作
-6. 不要过度使用 exp_08 和 exp_06，保持自然
-7. 回复只需调用工具，不需要输出其他文本
-```
-
-改为：
-
-```
-1. 必须调用 set_expression 选择一个表情
-2. 可选择是否调用 set_motion 播放动作
-3. 可选择是否调用 set_parameters 在表情基础上微调
-4. 根据对话内容和情绪选择最匹配的搭配
-5. 如果发言涉及强烈情绪变化，考虑配合特殊动作
-6. 连续两次回复不应使用相同表情
-7. 表情选择参考：
-   - 对话平静/日常闲聊 → 优先 exp_01（中性）或 exp_04（惬意）
-   - 温暖/开心/满足 → exp_07（眯眼笑）
-   - 被夸/暧昧/不好意思 → exp_02（害羞）
-   - 吐槽/嘟嘴/傲娇回应 → exp_06（不满）
-   - 极度兴奋/惊喜 → exp_08（星星眼），仅限真正的惊喜时刻
-8. exp_08 使用频率应低于 20%，大部分时候用 exp_01/04/07
-9. 回复只需调用工具，不需要输出其他文本
-```
-
-### 关键设计决策
-
-- 用"连续两次不应相同"替代笼统的"不要过度使用"，提供可执行的硬约束
-- 加入明确的表情-语气映射表，降低模型选择时的随意性
-- 给 exp_08 设定 20% 频率上限，数值化约束比"不要过度"更有效
-
-## 第三节：氛围弹幕感知改进
+## 第二节：氛围弹幕感知改进
 
 ### 问题
 
@@ -159,27 +107,71 @@ func _build_livestream_context() -> String:
 **系统提示词**（`_build_system_prompt()` 中追加静态规则）：
 
 ```
-如果主播正在和其他观众聊天，你的弹幕应该反映"在看热闹"、"跟着起哄"或"插嘴搭话"的状态，而不是"好安静啊"这种与实际场景矛盾的内容。
+你生成的弹幕必须与当前直播间状态一致。如果主播正在互动中，弹幕应反映围观、搭话、跟风等状态，而非与实际场景矛盾的内容。
 ```
 
-**动态上下文注入**（`submit_audience_event()` 中）：将 `event.livestream_context` 的内容拼入发送给 LLM 的 user message 中，格式如：
+**动态上下文注入**（`submit_audience_event()` 中）：将 `event.livestream_context` 作为纯文本前缀拼入 user message，不混入 event JSON 内部：
+
+```gdscript
+var user_message := ""
+if event.livestream_context != "":
+    user_message += "当前直播间状态：%s\n" % event.livestream_context
+user_message += JSON.stringify(event.to_llm_context())
+send_message(user_message, request_priority, false, true)
+```
+
+上下文摘要作为纯文本前缀不影响 `complete_after_tool_calls` 模式下 LLM 对工具调用 JSON 的解析。这样每次事件都能拿到最新的直播间状态，而不是依赖静态的系统提示词。
+
+### 改动 4：RankedViewerCharacter 感知增强
+
+榜上观众同样需要感知直播间状态，避免在主播互动时发出脱节的消息。
+
+**动态上下文注入**：与群体观众相同，在提交榜上观众事件给 LLM 前，将 `event.livestream_context` 作为纯文本前缀拼入 user message。格式与改动 3 一致。
+
+### 改动 5：LLM 自生成观众名字
+
+当前氛围弹幕使用群体角色的 `display_name`（如"外观向观众群体"）作为用户名，不够拟真。
+
+**改动**：首次调用 LLM 时，由 LLM 为自己起一个观众名字（2-4 字网名），后续氛围弹幕使用这个名字。
+
+**工具改动**（`SubmitAudienceGroupReactionTool`）：在 schema 中新增可选字段 `speaker_name`：
+
+```json
+"speaker_name": {
+    "type": "string",
+    "description": "你作为观众的名字（2-4字网名）。首次调用时必须提供，后续可省略。"
+}
+```
+
+**系统提示词改动**（`AudienceGroupCharacter._build_system_prompt()`）：追加指令：
 
 ```
-当前直播间状态：主播正在和单推老哥聊天，聊到了歌单和布丁
-{原有 event JSON}
+第一次调用工具时，在 speaker_name 字段为你自己起一个 2-4 字的观众网名（风格应与你的群体人格匹配）。之后每次调用都使用同一个名字。
 ```
 
-这样每次事件都能拿到最新的直播间状态，而不是依赖静态的系统提示词。
+**名字存储**（`AudienceGroupCharacter`）：
+
+```gdscript
+## LLM 自生成的观众名字，首次工具调用时保存。
+## 为空时回退到 display_name。
+## 删除条件：当观众名字改为外部配置或由 LLM 每次重新生成时。
+var llm_speaker_name: String = ""
+```
+
+在 `_on_group_tool_result()` 中，如果工具参数包含 `speaker_name` 且 `llm_speaker_name` 为空，则保存。`AudienceDirector._queue_atmosphere_messages()` 使用 `llm_speaker_name`（回退到 `display_name`）作为发布用户名。
 
 ### 数据流
 
 ```
-AudienceDirector._on_tick()
+AudienceDirector._on_tick() / receive_anchor_reply()
   → _build_livestream_context() 生成摘要
   → 注入 event.livestream_context
-  → dispatch_group_event() 提交给群体角色
-  → AudienceGroupCharacter.send_message() 发给 LLM
-  → 群体弹幕生成时参考直播间状态
+  → dispatch_group_event() / dispatch_ranked_viewer_event()
+  → AudienceGroupCharacter / RankedViewerCharacter 发给 LLM
+  → LLM 生成弹幕/消息时参考直播间状态
+  → 首次调用时 LLM 同时生成 speaker_name
+  → _queue_atmosphere_messages() 使用 LLM 生成的名字发布
+  → 逐条发布到直播间
 ```
 
 ## 不在本次范围
@@ -193,5 +185,6 @@ AudienceDirector._on_tick()
    - 语气起伏（是否有短回复和高能回复的交替）
    - 话题衔接（是否先回应对方的话再延伸）
    - 表情多样性（exp_01/02/04/06/07/08 的分布是否更均匀）
-2. 在主播对话进行中触发氛围弹幕，检查是否不再出现"好安静啊"等矛盾内容
-3. 通过 Godot MCP Native 运行项目并检查日志输出
+2. 在主播对话进行中触发氛围弹幕，检查是否不再出现与实际场景矛盾的内容
+3. 检查氛围弹幕的用户名是否多样化，不再全部显示为群体角色名称
+4. 通过 Godot MCP Native 运行项目并检查日志输出
