@@ -1,6 +1,6 @@
 ---
 name: godot-interactive
-description: 用于在 cuicuisha Godot 项目中通过 Godot MCP Native 处理场景/节点编辑、编辑器运行、调试日志、截图或 MCP 与 fallback 路径选择。每次执行前都要检查当前会话实际暴露的 MCP 工具面。
+description: 当需要编辑场景/节点、运行编辑器、查看调试日志、截图或处理 MCP 与 fallback 路径时使用。适用于 cuicuisha Godot 项目中所有涉及 Godot MCP Native 的交互操作。
 ---
 
 # Godot 交互工作流

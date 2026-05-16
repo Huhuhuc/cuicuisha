@@ -41,8 +41,8 @@
 | 观众系统、群体分类、榜上观众 | `script/audience/AudienceDirector.gd`、`script/audience/groups/`、`script/audience/ranked_viewers/` |
 | 观众 Function Calling | `script/audience/tools/SubmitAudienceGroupReactionTool.gd`、`script/audience/tools/SubmitRankedViewerActionTool.gd` |
 | 资源字段与 Inspector 配置 | `script/*/resources/*.gd`、`resources/**/*.tres` |
-| 场景节点、Inspector 属性、运行日志 | Godot MCP Native 优先，必要时才 fallback 到 headless Godot |
-| GUT 测试与覆盖率 | `.gutconfig.json`、`test/unit/`、`test/integration/`、`tools/test_coverage.gd` |
+| 场景节点、Inspector 属性、运行日志 | Godot MCP Native 优先，必要时才 fallback 到 headless Godot。调用 `godot-interactive` skill |
+| GUT 测试与覆盖率 | `.gutconfig.json`、`test/unit/`、`test/integration/`、`tools/test_coverage.gd`。调用 `godot-gut-test` skill |
 
 开发时保持中文说明优先；命令、路径、类名、工具名、commit hash 等可执行标识保持原样。用户明确说“不要写 test / 不用写 test”时，不新增测试任务。
 
@@ -222,8 +222,8 @@ AudienceDirector tick / anchor_reply_completed / 外部事件
 | 类型 | 说明 | 主播触发 |
 |------|------|----------|
 | `player` | 本地玩家输入，渲染为青色弹幕 | 总是触发，默认优先级 30 |
-| `sc` | 醒目留言，渲染 SC、弹幕并增加好感度 | 由 `metadata.anchor_trigger` / session config 决定 |
-| `gift` | 礼物事件，渲染礼物特效并增加好感度 | 由 `metadata.anchor_trigger` / session config 决定 |
+| `sc` | 醒目留言，渲染 SC、弹幕 | 由 `metadata.anchor_trigger` / session config 决定 |
+| `gift` | 礼物事件，渲染礼物特效 | 由 `metadata.anchor_trigger` / session config 决定 |
 | `follow` | 关注事件 | 由 `metadata.anchor_trigger` / session config 决定 |
 | `core_viewer` | 榜上观众普通消息 | 由 `metadata.anchor_trigger` / session config 决定 |
 | `normal` | 普通弹幕 | 默认不触发，除非 metadata 指定 |
@@ -260,7 +260,26 @@ AudienceDirector tick / anchor_reply_completed / 外部事件
 
 项目使用 `addons/godot_mcp` 中的 Godot MCP Native 插件作为编辑器侧 MCP 服务。插件通过 `res://addons/godot_mcp/plugin.cfg` 启用，本仓库当前 HTTP 地址为 `http://localhost:9080/mcp`，配置见 `.mcp.json` 和 `.codex/config.toml`。
 
-重要状态：**Godot MCP Native 在本项目中是可用能力**。如果当前 Codex 会话没有暴露 `mcp__godot__*` 工具，优先判断为 Codex 侧工具暴露 bug 或会话桥接问题，不要直接下结论说 Godot MCP 不可用。需要先确认 Godot 编辑器已打开本项目、插件已启用、`http://localhost:9080/mcp` 可访问；必要时通过 MCP HTTP `tools/list` 或客户端配置排查。只有在确认编辑器/插件/端口确实不可用后，才记录 MCP 不可用并选择 fallback。
+### 新机启用步骤
+
+1. **打开 Godot 编辑器**，用 Godot 4.6+ 打开本项目。
+2. **确认插件已启用**：Project > Project Settings > Plugins，勾选 `Godot MCP Native`（`project.godot` 已写入 `enabled=PackedStringArray("res://addons/godot_mcp/plugin.cfg", ...)`）。
+3. **配置传输模式**：编辑器顶部出现 `MCP` 面板 > Settings 标签 > 传输模式选 `http` > 端口设为 `9080`（默认值）。
+4. **启动服务**：勾选 `Auto Start`（`plugin.cfg` 中 `auto_start=true` 已默认开启），或手动点击 `Start Server`。
+5. **验证连通**：MCP 面板显示 `Status: Running`，URL 显示 `http://localhost:9080/mcp`。
+6. **确认客户端配置**：`.mcp.json` 已配置 `streamable-http` 指向 `http://localhost:9080/mcp`，无需额外修改。
+
+### 故障排查
+
+重要状态：**Godot MCP Native 在本项目中是可用能力**。如果当前会话没有暴露 `mcp__godot__*` 工具，优先判断为客户端侧工具暴露 bug 或会话桥接问题，不要直接下结论说 Godot MCP 不可用。排查顺序：
+
+1. Godot 编辑器已打开本项目？
+2. 插件已启用（Project Settings > Plugins）？
+3. MCP 面板显示 `Running`？
+4. `http://localhost:9080/mcp` 可访问？
+5. `.mcp.json` 中 URL 与插件端口一致？
+
+只有在确认编辑器/插件/端口确实不可用后，才记录 MCP 不可用并选择 fallback。
 
 MCP 使用规则：
 
@@ -272,7 +291,7 @@ MCP 使用规则：
 
 ## 测试与验证
 
-- 框架：GUT（`addons/gut/`）
+- 框架：GUT（`addons/gut/`）。编写测试前调用 `godot-gut-test` skill。
 - 配置：`.gutconfig.json`
 - 测试目录：`test/unit/`、`test/integration/`，`include_subdirs=true`
 - 常规运行：`godot -d -s --path "$PWD" addons/gut/gut_cmdln.gd`
@@ -283,14 +302,18 @@ MCP 使用规则：
 
 ## Skill 决策矩阵
 
-| Skill | 适用场景 |
-|-------|---------|
-| `godot-interactive` | 场景/节点/运行验证/截图/调试输出；优先 Godot MCP Native，先检查当前 MCP 工具面 |
-| `godot-scene-design` | 设计场景层级、节点类型、布局结构；实际 `.tscn` 创建或修改交给 Godot MCP Native |
-| `godot-gdscript-guide` | 编写或审查 GDScript 代码（命名、类型、信号、反模式） |
-| `godot-gut-test` | 仅当用户明确要求写测试、跑测试、GUT、单元测试或集成测试时使用 |
-| `godot-shader` | 编写或修改 Shader（2D/3D 效果、后处理） |
-| `cuicuisha-plan-docs` | 编写 `docs/superpowers/plans/` 实施计划；中文 plan、Superpowers 结构、MCP 优先验证与无测试约束 |
+执行下表对应的任务前，**必须先通过 Skill 工具调用对应 skill**，不要跳过 skill 直接操作。
+
+| 触发条件 | 调用 Skill |
+|---------|-----------|
+| 编辑场景/节点、运行编辑器、截图、调试日志、MCP fallback | `godot-interactive` |
+| 设计场景架构、规划节点层级、选择布局容器或资源边界 | `godot-scene-design` |
+| 编写/审查/重构 GDScript 代码（命名、类型、信号、反模式） | `godot-gdscript-guide` |
+| 用户明确要求写测试、跑测试、GUT、单元测试或集成测试 | `godot-gut-test` |
+| 编写或修改 .gdshader 文件 | `godot-shader` |
+| 编写 `docs/superpowers/plans/` 或 `specs/` 下的实施计划 | `cuicuisha-plan-docs` |
+
+场景设计决策用 `godot-scene-design`；设计确认后的实际 .tscn 编辑用 `godot-interactive`。用户说"不要写 test"时不触发 `godot-gut-test`。
 
 ## 开发约束
 

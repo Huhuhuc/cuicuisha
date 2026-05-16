@@ -1,6 +1,6 @@
 ---
 name: godot-gdscript-guide
-description: 用于在 Godot 4.x 项目中编写或审查 GDScript 代码，覆盖命名、类型标注、信号、脚本结构顺序和常见反模式。不要把它作为场景/节点层级编辑的主 skill；场景操作使用 godot-interactive 或 godot-scene-design。
+description: 当编写、审查或重构 GDScript 代码遇到命名约定、类型标注、信号、脚本结构或反模式问题时使用。不适用于场景/节点层级编辑——场景操作用 godot-interactive，场景设计用 godot-scene-design。
 ---
 
 # Godot GDScript 编写规范

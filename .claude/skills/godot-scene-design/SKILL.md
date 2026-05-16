@@ -1,6 +1,6 @@
 ---
 name: godot-scene-design
-description: 用于设计 Godot 4.x 场景架构、节点层级、布局和资源选择。在本项目中它只负责设计/参考；实际 .tscn 创建或修改交给 godot-interactive 与 Godot MCP Native，除非 MCP 不可用并明确记录 fallback。
+description: 当需要规划 Godot 4.x 场景架构、节点层级、布局容器或资源边界时使用。仅负责设计决策；实际 .tscn 编辑通过 godot-interactive 与 Godot MCP Native 完成。
 ---
 
 # Godot 场景设计
