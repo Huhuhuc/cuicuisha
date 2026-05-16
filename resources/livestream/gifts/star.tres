@@ -8,4 +8,3 @@ gift_id = "star"
 display_name = "闪耀星星"
 icon_path = "res://assets/livestream/star.svg"
 price = 50
-affection = 10

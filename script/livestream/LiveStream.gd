@@ -9,8 +9,6 @@ extends Control
 ## 删除条件：当直播场景架构拆分为独立子系统（弹幕、礼物、LLM 队列）时。
 
 @onready var info_bar: Label = %主播信息栏
-@onready var affection_bar: ProgressBar = %好感度条
-@onready var affection_label: Label = %好感度标签
 @onready var live_frame: Control = %直播画面
 @onready var barrage_overlay: Control = %弹幕飘屏层
 @onready var subtitle_area: Label = %字幕区
@@ -27,8 +25,6 @@ extends Control
 
 # 礼物类型配置，从 GiftCatalogResource 加载。
 var gift_types: Dictionary = {}
-
-var affection_points: int = 0
 
 
 ## 初始化场景：加载礼物配置、校验 VTuber 节点、连接 UI 信号。
@@ -57,12 +53,10 @@ func _load_gift_catalog() -> void:
 	gift_types = gift_catalog.to_dictionary()
 
 
-## 刷新顶部信息栏和好感度显示。
+## 刷新顶部信息栏。
 ## 删除条件：当 UI 更新改为数据绑定自动刷新时。
 func _update_ui() -> void:
 	info_bar.text = "主播: 虚拟女孩 | 在线人数: 1234 | Token: 500 | 时长: 00:12:34"
-	affection_bar.value = affection_points
-	affection_label.text = "好感度: %d" % affection_points
 
 
 ## 观众事件渲染入口。根据 metadata.type 分流到对应的 UI 呈现。
@@ -77,7 +71,6 @@ func _on_audience_event_received(user: String, text: String, metadata: Dictionar
 			_render_sc(user, text, int(metadata.get("amount", 0)))
 			_render_chat_line(user, text, Color(1.0, 0.85, 0.25))
 			_spawn_danmaku(text, Color(1.0, 0.85, 0.25))
-			_add_affection(int(float(metadata.get("amount", 0)) / 10.0))
 		"gift":
 			_render_gift(user, str(metadata.get("gift_id", text)))
 			if not text.strip_edges().is_empty():
@@ -191,7 +184,7 @@ func _render_sc(user: String, text: String, amount: int) -> void:
 	panel.setup(user, text, amount)
 
 
-## 渲染礼物特效并更新好感度。
+## 渲染礼物特效。
 ## 礼物动画由 GiftEffect 组件自包含管理，无需手动清理。
 ## [param user] 赠送者名称
 ## [param gift_id] 礼物 ID，对应 GiftCatalogResource 中的资源
@@ -203,20 +196,11 @@ func _render_gift(user: String, gift_id: String) -> void:
 		push_warning("LiveStream: 兜底礼物 heart 不存在于 gift_catalog 中")
 		return
 	var gift: GiftTypeResource = gift_types[gift_id]
-	_add_affection(gift.affection)
 	_render_chat_line(user, "赠送了%s" % gift.display_name, Color(1.0, 0.5, 0.9))
 
 	var effect: GiftEffect = preload("res://scene/prefab/GiftEffect.tscn").instantiate()
 	barrage_overlay.add_child(effect)
 	effect.setup(gift.icon_path, gift.price, barrage_overlay.size)
-
-
-## 累加好感度，clamp 到 [0, 100]。
-## [param points] 本次增减的好感度值
-## 删除条件：当好感度系统独立为专用组件时。
-func _add_affection(points: int) -> void:
-	affection_points = clampi(affection_points + points, 0, 100)
-	_update_ui()
 
 
 ## 主播字幕更新回调。

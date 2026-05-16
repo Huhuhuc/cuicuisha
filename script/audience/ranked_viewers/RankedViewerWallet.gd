@@ -49,7 +49,6 @@ func get_available_budget() -> int:
 func should_trigger_llm(
 	event_intensity: float,
 	parasocial_affinity: float,
-	affection: float,
 	loyalty: float,
 	now_seconds: float
 ) -> bool:
@@ -61,7 +60,7 @@ func should_trigger_llm(
 		return false
 	if now_seconds < cooldown_until:
 		return false
-	return _calculate_spend_score(event_intensity, parasocial_affinity, affection, loyalty) >= trigger_threshold
+	return _calculate_spend_score(event_intensity, parasocial_affinity, loyalty) >= trigger_threshold
 
 
 ## 对 LLM 输出的金额意图进行校准，限制在可用预算与行动类型合理范围内。
@@ -111,17 +110,15 @@ func to_llm_budget_labels() -> Dictionary:
 ## 综合事件强度、关系推力、社会推力与消费压力计算消费倾向评分。
 ## [param event_intensity] 事件强度 0-1。
 ## [param parasocial_affinity] 准社会亲密度 0-1。
-## [param affection] 情感值 0-1。
 ## [param loyalty] 忠诚度 0-1。
 ## 删除条件：当评分公式迁移到独立的决策引擎或配置驱动时。
 func _calculate_spend_score(
 	event_intensity: float,
 	parasocial_affinity: float,
-	affection: float,
 	loyalty: float
 ) -> float:
 	var event_affordance := event_intensity * (1.0 - value_sensitivity)
-	var relationship_push := parasocial_affinity * 0.25 + affection * 0.20 + loyalty * 0.20
+	var relationship_push := parasocial_affinity * 0.35 + loyalty * 0.30
 	var social_push := support_motivation * 0.15 + status_display_need * visibility_reward * 0.15
 	var emotion_push := relationship_push + social_push + impulse * 0.20 - fatigue * 0.40
 	var spend_pressure := float(spent_this_session) / float(maxi(session_budget, 1))

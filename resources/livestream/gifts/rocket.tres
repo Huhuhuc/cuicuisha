@@ -8,4 +8,3 @@ gift_id = "rocket"
 display_name = "大火箭"
 icon_path = "res://assets/livestream/rocket.svg"
 price = 1000
-affection = 200

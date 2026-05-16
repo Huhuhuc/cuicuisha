@@ -112,7 +112,6 @@ func dispatch_group_event(group_id: String, event: AudienceEvent, profile: Audie
 ## [param event] 观众输入事件
 ## [param event_intensity] 事件强度
 ## [param parasocial_affinity] 准社会亲密度
-## [param affection] 好感度
 ## [param loyalty] 忠诚度
 ## [param now_seconds] 当前时间戳（秒）
 ## [param priority] 事件优先级，默认 -1 表示使用管理器默认值
@@ -122,7 +121,6 @@ func dispatch_ranked_viewer_event(
 	event: AudienceEvent,
 	event_intensity: float,
 	parasocial_affinity: float,
-	affection: float,
 	loyalty: float,
 	now_seconds: float,
 	priority: int = -1
@@ -130,7 +128,7 @@ func dispatch_ranked_viewer_event(
 	var viewer := _get_ranked_viewer(viewer_id)
 	if viewer == null:
 		return
-	if not viewer.wallet.should_trigger_llm(event_intensity, parasocial_affinity, affection, loyalty, now_seconds):
+	if not viewer.wallet.should_trigger_llm(event_intensity, parasocial_affinity, loyalty, now_seconds):
 		return
 	event.livestream_context = _build_livestream_context()
 	ranked_viewer_manager.submit_to_viewer(viewer_id, event, viewer.wallet.to_llm_budget_labels(), priority)
@@ -491,7 +489,6 @@ func _try_dispatch_ranked_tick(event: AudienceEvent, now: float) -> void:
 	dispatch_ranked_viewer_event(
 		viewer_id, event, intensity,
 		viewer.wallet.support_motivation,
-		viewer.wallet.perceived_control,
 		viewer.wallet.visibility_reward,
 		now
 	)

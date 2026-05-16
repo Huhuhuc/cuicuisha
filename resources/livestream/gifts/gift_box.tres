@@ -8,4 +8,3 @@ gift_id = "gift_box"
 display_name = "超级礼盒"
 icon_path = "res://assets/livestream/gift.svg"
 price = 200
-affection = 50
