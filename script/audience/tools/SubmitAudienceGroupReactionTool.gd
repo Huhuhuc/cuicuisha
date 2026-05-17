@@ -51,6 +51,10 @@ func _init(display_name: String = "", group_id: String = "", on_result_ready: Ca
 				"type": "string",
 				"description": "生成该反应的内部原因。"
 			},
+			"speaker_name": {
+				"type": "string",
+				"description": "你作为观众的名字（2-4字网名）。首次调用时必须提供，后续可省略。"
+			},
 		},
 		"required": ["reaction_type", "mood", "activity", "sample_messages", "representative_question", "reason"]
 	}
@@ -74,6 +78,9 @@ func execute(args: Dictionary) -> String:
 	result.metadata["mood"] = str(args.get("mood", "neutral"))
 	result.metadata["activity"] = str(args.get("activity", "normal"))
 	result.metadata["representative_question"] = str(args.get("representative_question", ""))
+	var speaker_name := str(args.get("speaker_name", "")).strip_edges()
+	if not speaker_name.is_empty():
+		result.metadata["speaker_name"] = speaker_name
 	if _on_result_ready.is_valid():
 		_on_result_ready.call(result)
 	return "观众群体反应已提交"

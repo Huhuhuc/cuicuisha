@@ -1,8 +1,6 @@
-[gd_resource type="Resource" script_class="LLMConnectConfigResource" load_steps=2 format=3]
+[gd_resource type="Resource" script_class="LLMConnectConfigResource" format=3 uid="uid://csimjta50mgj7"]
 
-[ext_resource type="Script" path="res://script/LLM/resources/LLMConnectConfigResource.gd" id="1_llm_config"]
+[ext_resource type="Script" uid="uid://8vl65k6jbgnn" path="res://script/LLM/resources/LLMConnectConfigResource.gd" id="1_llm_config"]
 
 [resource]
 script = ExtResource("1_llm_config")
-log_level = 1
-stream = true

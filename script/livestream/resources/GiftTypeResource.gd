@@ -14,6 +14,3 @@ var icon_path: String = ""
 ## 礼物价格（虚拟币），范围 >= 0。
 ## 视觉缩放：[code]>= 1000[/code] 3x、[code]>= 200[/code] 2x、其余 1.5x。
 @export var price: int = 0
-## 礼物好感度加成，范围 >= 0，影响主播对观众的好感度。
-## 直接累加至好感度总分，上限 [code]100[/code]。SC 好感度换算为 [code]amount / 10.0[/code]。
-@export var affection: int = 0

@@ -9,8 +9,6 @@ extends Control
 ## 删除条件：当直播场景架构拆分为独立子系统（弹幕、礼物、LLM 队列）时。
 
 @onready var info_bar: Label = %主播信息栏
-@onready var affection_bar: ProgressBar = %好感度条
-@onready var affection_label: Label = %好感度标签
 @onready var live_frame: Control = %直播画面
 @onready var barrage_overlay: Control = %弹幕飘屏层
 @onready var subtitle_area: Label = %字幕区
@@ -21,13 +19,12 @@ extends Control
 @onready var send_button: Button = %发送按钮
 @onready var gift_button: Button = %送礼按钮
 @onready var audience_events: AudienceEventHub = %观众事件
+@onready var anchor_runtime: AnchorRuntime = %主播运行时
 
 @export var gift_catalog: GiftCatalogResource
 
 # 礼物类型配置，从 GiftCatalogResource 加载。
 var gift_types: Dictionary = {}
-
-var affection_points: int = 0
 
 
 ## 初始化场景：加载礼物配置、校验 VTuber 节点、连接 UI 信号。
@@ -56,12 +53,10 @@ func _load_gift_catalog() -> void:
 	gift_types = gift_catalog.to_dictionary()
 
 
-## 刷新顶部信息栏和好感度显示。
+## 刷新顶部信息栏。
 ## 删除条件：当 UI 更新改为数据绑定自动刷新时。
 func _update_ui() -> void:
 	info_bar.text = "主播: 虚拟女孩 | 在线人数: 1234 | Token: 500 | 时长: 00:12:34"
-	affection_bar.value = affection_points
-	affection_label.text = "好感度: %d" % affection_points
 
 
 ## 观众事件渲染入口。根据 metadata.type 分流到对应的 UI 呈现。
@@ -76,7 +71,6 @@ func _on_audience_event_received(user: String, text: String, metadata: Dictionar
 			_render_sc(user, text, int(metadata.get("amount", 0)))
 			_render_chat_line(user, text, Color(1.0, 0.85, 0.25))
 			_spawn_danmaku(text, Color(1.0, 0.85, 0.25))
-			_add_affection(int(float(metadata.get("amount", 0)) / 10.0))
 		"gift":
 			_render_gift(user, str(metadata.get("gift_id", text)))
 			if not text.strip_edges().is_empty():
@@ -94,6 +88,64 @@ func _on_audience_event_received(user: String, text: String, metadata: Dictionar
 		_:
 			_render_chat_line(user, text, Color.WHITE)
 			_spawn_danmaku(text, Color.WHITE)
+	_log_audience_transcript(user, text, metadata)
+	if not bool(metadata.get("atmosphere", false)) and anchor_runtime != null:
+		anchor_runtime.buffer_audience_event(user, text, metadata)
+
+
+## SIMPLE 日志模式下输出观众文字稿。
+## [param user] 发言人名称。
+## [param text] 原始事件文本。
+## [param metadata] 事件元数据。
+## 删除条件：当日志系统迁移到统一结构化 logger 时。
+func _log_audience_transcript(user: String, text: String, metadata: Dictionary) -> void:
+	if LLM.log_level < LLM.LogLevel.SIMPLE:
+		return
+	var line := _format_audience_transcript_line(user, text, metadata)
+	if line != "":
+		print(line)
+
+
+## 将观众事件格式化为直播文字稿行。
+## 返回格式为 [code]发言人: 内容[/code]，不添加额外日志前缀。
+## [param user] 发言人名称。
+## [param text] 原始事件文本。
+## [param metadata] 事件元数据。
+## 删除条件：当日志系统迁移到统一结构化 logger 时。
+func _format_audience_transcript_line(user: String, text: String, metadata: Dictionary) -> String:
+	var speaker := user.strip_edges()
+	if speaker == "":
+		speaker = "观众"
+	var event_type := str(metadata.get("type", "normal"))
+	var content := text.strip_edges()
+	match event_type:
+		"sc":
+			var sc_amount := int(metadata.get("amount", 0))
+			content = "[SC %d] %s" % [sc_amount, content] if sc_amount > 0 else "[SC] %s" % content
+		"gift":
+			var gift_id := str(metadata.get("gift_id", content)).strip_edges()
+			if gift_id == "":
+				gift_id = "礼物"
+			var gift_amount := int(metadata.get("amount", metadata.get("count", 1)))
+			content = "送出 %s x%d" % [gift_id, maxi(gift_amount, 1)]
+		"follow":
+			content = "关注了直播间"
+	if content == "":
+		return ""
+	return _format_transcript_lines(speaker, content)
+
+
+## 为可能包含多行的内容补齐每行发言人前缀。
+## [param speaker] 发言人名称。
+## [param content] 发言内容。
+## 删除条件：当日志系统迁移到统一结构化 logger 时。
+func _format_transcript_lines(speaker: String, content: String) -> String:
+	var result: Array[String] = []
+	for raw_line: String in content.split("\n"):
+		var line := raw_line.strip_edges()
+		if line != "":
+			result.append("%s: %s" % [speaker, line])
+	return "\n".join(result)
 
 
 ## 渲染右侧弹幕列表中的一行消息，并自动滚动到底部。
@@ -132,7 +184,7 @@ func _render_sc(user: String, text: String, amount: int) -> void:
 	panel.setup(user, text, amount)
 
 
-## 渲染礼物特效并更新好感度。
+## 渲染礼物特效。
 ## 礼物动画由 GiftEffect 组件自包含管理，无需手动清理。
 ## [param user] 赠送者名称
 ## [param gift_id] 礼物 ID，对应 GiftCatalogResource 中的资源
@@ -144,20 +196,11 @@ func _render_gift(user: String, gift_id: String) -> void:
 		push_warning("LiveStream: 兜底礼物 heart 不存在于 gift_catalog 中")
 		return
 	var gift: GiftTypeResource = gift_types[gift_id]
-	_add_affection(gift.affection)
 	_render_chat_line(user, "赠送了%s" % gift.display_name, Color(1.0, 0.5, 0.9))
 
 	var effect: GiftEffect = preload("res://scene/prefab/GiftEffect.tscn").instantiate()
 	barrage_overlay.add_child(effect)
 	effect.setup(gift.icon_path, gift.price, barrage_overlay.size)
-
-
-## 累加好感度，clamp 到 [0, 100]。
-## [param points] 本次增减的好感度值
-## 删除条件：当好感度系统独立为专用组件时。
-func _add_affection(points: int) -> void:
-	affection_points = clampi(affection_points + points, 0, 100)
-	_update_ui()
 
 
 ## 主播字幕更新回调。

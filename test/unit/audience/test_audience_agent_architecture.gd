@@ -38,9 +38,6 @@ class FakeLiveStream:
 	func _render_gift(_user: String, _gift_id: String) -> void:
 		pass
 
-	func _add_affection(_points: int) -> void:
-		pass
-
 
 class FakeRankedViewerManager:
 	extends RankedViewerManager

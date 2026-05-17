@@ -18,6 +18,7 @@ var expertise_label: String = "normal"
 var social_interaction_label: String = "normal"
 var gameplay_score_label: String = "normal"
 var target_group: String = ""
+var livestream_context: String = ""
 var metadata: Dictionary = {}
 
 
@@ -38,4 +39,5 @@ func to_llm_context() -> Dictionary:
 		"social_interaction_label": social_interaction_label,
 		"gameplay_score_label": gameplay_score_label,
 		"target_group": target_group,
+		"livestream_context": livestream_context,
 	}

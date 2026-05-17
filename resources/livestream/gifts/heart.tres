@@ -8,4 +8,3 @@ gift_id = "heart"
 display_name = "小爱心"
 icon_path = "res://assets/livestream/heart.svg"
 price = 10
-affection = 2

@@ -14,6 +14,7 @@ config/model_setting.local.cfg
 *.swp
 *.swo
 *~
+.codebuddy
 
 # 操作系统文件
 .DS_Store

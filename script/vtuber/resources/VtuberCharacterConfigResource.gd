@@ -27,3 +27,14 @@ extends Resource
 @export_range(0, 20, 1) var context_rounds: int = 2
 ## 控制 LLM 的系统提示词，定义表情/动作分析的指令。
 @export_multiline var control_system_prompt: String = ""
+
+@export_group("Stream Content")
+## 直播内容描述，定义主播本次直播的话题、活动、状态。
+## 开播前由场景或 UI 注入。当前为纯文本，后续扩展为独立 StreamContentResource。
+## 删除条件：当迁移到独立 StreamContentResource 时。
+@export_multiline var stream_content: String = ""
+
+@export_group("Gift Response")
+## 谢礼物/SC 的系统提示词。生成简短感谢语，1-2 句话。
+## 删除条件：当谢礼物 prompt 改为动态构建时。
+@export_multiline var gift_response_prompt: String = "你是一个 VTuber 主播，正在感谢观众的支持。用简短自然的语气表达感谢，1-2 句话即可。不要使用括号包裹动作描写。"

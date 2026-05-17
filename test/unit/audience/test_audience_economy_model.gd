@@ -98,12 +98,12 @@ func test_ranked_viewer_wallet_trigger_respects_budget_control_and_cooldown() ->
 	wallet.status_display_need = 0.7
 	wallet.visibility_reward = 0.8
 
-	assert_true(wallet.should_trigger_llm(1.0, 0.8, 0.8, 0.8, 0.0))
+	assert_true(wallet.should_trigger_llm(1.0, 0.8, 0.8, 0.0))
 	wallet.cooldown_until = 30.0
-	assert_false(wallet.should_trigger_llm(1.0, 0.8, 0.8, 0.8, 10.0))
+	assert_false(wallet.should_trigger_llm(1.0, 0.8, 0.8, 10.0))
 	wallet.cooldown_until = 0.0
 	wallet.perceived_control = 0.1
-	assert_false(wallet.should_trigger_llm(1.0, 0.8, 0.8, 0.8, 40.0))
+	assert_false(wallet.should_trigger_llm(1.0, 0.8, 0.8, 40.0))
 
 
 func test_ranked_viewer_action_parses_valid_json() -> void:

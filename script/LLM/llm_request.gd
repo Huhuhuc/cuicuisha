@@ -231,7 +231,7 @@ func _build_request_body() -> Dictionary:
 ## 返回 OpenAI-compatible tool_choice 值，或 null 表示不包含。
 ## 删除条件：当工具选择策略改由 Provider Adapter 处理时。
 func _build_tool_choice() -> Variant:
-	if _tool_choice_override == false:
+	if typeof(_tool_choice_override) == TYPE_BOOL and _tool_choice_override == false:
 		return null
 	if _tool_choice_override == null:
 		return "auto"
@@ -563,7 +563,7 @@ func _complete() -> void:
 func _set_error(msg: String) -> void:
 	_error_msg = msg
 	state = State.ERROR
-	if _connect != null and _connect.log_level >= LLMConnect.LogLevel.VERBOSE:
+	if _connect != null and _connect.log_level >= LLMConnect.LogLevel.SIMPLE:
 		print("[LLMRequest] 错误 | model=%s | %s" % [_model, msg])
 	if _on_error.is_valid():
 		_on_error.call(msg)

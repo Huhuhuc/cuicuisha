@@ -55,6 +55,12 @@ extends Resource
 ## 默认 [code]12[/code]，与礼物同级。
 @export_range(0, 100, 1) var follow_anchor_priority: int = 12
 
+@export_group("Self-Driven Rhythm")
+## 触发强制回应的普通弹幕累积数量阈值。
+## 默认 5：累积 5 条普通弹幕后，下一轮自驱要求主播回应。
+## 删除条件：当回应阈值改为动态计算时。
+@export_range(1, 20, 1) var audience_response_threshold: int = 5
+
 
 ## 根据配置中的初始会话参数创建 StreamSessionStats 实例。
 ## 返回初始化后的会话统计对象。

@@ -1,6 +1,6 @@
 @tool
 class_name RankedViewerCharacter
-extends "res://script/vtuber/BaseCharacterLLM.gd"
+extends BaseAICharacter
 
 ## LLM 驱动的榜上观众人格。
 ## 每个实例代表一个持久粉丝，独立保存 prompt、history、memory 和 wallet。
@@ -10,7 +10,11 @@ extends "res://script/vtuber/BaseCharacterLLM.gd"
 ## [param result] 观众行动结果（消息、SC、礼物、关注等）。
 signal audience_result_ready(result: AudienceEventResult)
 
+
+## 观众的唯一标识
 @export var viewer_id: String = ""
+
+## 观众显示名称，直播间展示用。
 @export var display_name: String = "榜上观众"
 @export_multiline var persona_prompt: String = ""
 @export_multiline var speech_style: String = ""
@@ -48,9 +52,13 @@ func submit_audience_event(event: AudienceEvent, budget_labels: Dictionary, prio
 	var context := event.to_llm_context()
 	context["budget"] = budget_labels
 	context["memory_summary"] = memory_summary
+	var user_message := ""
+	if event.livestream_context != "":
+		user_message += "当前直播间状态：%s\n" % event.livestream_context
+	user_message += JSON.stringify(context)
 	_pending_tool_action = null
 	send_message(
-		JSON.stringify(context),
+		user_message,
 		request_priority,
 		false,
 		true
@@ -85,7 +93,7 @@ func _on_complete(full_text: String, finish_reason: String, usage: Dictionary) -
 ## 拼接 persona、speech_style、relationship 与记忆摘要，附加强制 Tool Call 指令和示例。
 ## 删除条件：当系统提示词构建逻辑迁移到外部资源或配置驱动时。
 func _build_system_prompt() -> String:
-	return "%s\n%s\n%s\n当前记忆摘要：%s\n你必须且只能调用 submit_ranked_viewer_action 工具提交行动意图，禁止输出任何普通文本、解释或 markdown。action_type 只能是 none、message、gift、sc、follow；即使决定沉默也必须提交 none。message/gift/sc/follow 必须给出直播间可显示的短文本，预算紧张时优先降级为 message 或 follow。不用的字段填空字符串或 0。\n示例：{\"action_type\":\"message\",\"message\":\"哈哈说得对\",\"gift_id\":\"\",\"amount_intent\":0,\"sc_speech_act\":\"\",\"memory_update\":\"觉得主播今天状态不错\",\"reason\":\"认同主播观点\"}" % [
+	return "%s\n%s\n%s\n当前记忆摘要：%s\n你必须且只能调用 submit_ranked_viewer_action 工具提交行动意图，禁止输出普通文本、解释或 markdown。action_type 只能是 none、message、gift、sc、follow；即使决定沉默也必须提交 none。message/gift/sc/follow 必须给出直播间可显示的短文本，预算紧张时优先降级为 message 或 follow。不用的字段填空字符串或 0。\n示例：{\"action_type\":\"message\",\"message\":\"哈哈说得对\",\"gift_id\":\"\",\"amount_intent\":0,\"sc_speech_act\":\"\",\"memory_update\":\"觉得主播今天状态不错\",\"reason\":\"认同主播观点\"}" % [
 		persona_prompt,
 		speech_style,
 		relationship_to_anchor,

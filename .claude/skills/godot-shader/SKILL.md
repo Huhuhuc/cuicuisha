@@ -1,6 +1,6 @@
 ---
 name: godot-shader
-description: 用于编写或修改 Godot 4.x Shader，包括 2D 效果、3D 材质、粒子、天空、雾效和后处理。
+description: 当编写或修改 Godot 4.x .gdshader 文件时使用，覆盖 2D 效果、3D 材质、粒子、天空、雾效和后处理。运行时视觉验证通过 godot-interactive 完成。
 ---
 
 # Godot Shader 编写指南
