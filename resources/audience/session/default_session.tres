@@ -5,15 +5,14 @@
 [resource]
 script = ExtResource("1")
 stream_id = "local_session"
-online_viewers = 120
-heat = 30.0
+online_viewers = 0
+heat = 0.0
 average_satisfaction = 0.55
-average_activity = 0.5
+average_activity = 0.0
 group_llm_window_seconds = 8.0
-ranked_viewer_llm_window_seconds = 18.0
+fan_profile_llm_window_seconds = 18.0
+fan_message_triggers_anchor = true
 anchor_reply_group_trigger_score = 0.65
-anchor_reply_ranked_event_intensity = 0.65
-ranked_message_triggers_anchor = true
 sc_triggers_anchor = true
 gift_triggers_anchor = true
 follow_triggers_anchor = true
@@ -21,4 +20,3 @@ default_anchor_priority = 10
 sc_anchor_priority = 20
 gift_anchor_priority = 12
 follow_anchor_priority = 12
-audience_response_threshold = 5

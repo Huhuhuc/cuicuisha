@@ -94,10 +94,10 @@ func test_tool_choice_override_supports_required_and_named_function() -> void:
 	req._tool_choice_override = "required"
 	assert_eq(req._build_tool_choice(), "required")
 
-	req._tool_choice_override = "submit_ranked_viewer_action"
+	req._tool_choice_override = "submit_fan_profile_action"
 	var choice: Dictionary = req._build_tool_choice()
 	assert_eq(choice.type, "function")
-	assert_eq(choice.function.name, "submit_ranked_viewer_action")
+	assert_eq(choice.function.name, "submit_fan_profile_action")
 
 
 func test_complete_after_tool_calls_finishes_without_reentry() -> void:

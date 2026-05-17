@@ -18,30 +18,50 @@ signal audience_event_ready(user: String, text: String, metadata: Dictionary)
 @export var tick_interval_min_seconds: float = 5.0
 @export var tick_interval_max_seconds: float = 8.0
 @export var atmosphere_message_interval_seconds: float = 0.8
-@export_range(0.0, 1.0, 0.01) var ranked_tick_probability: float = 1.0
 @export var session_config: AudienceSessionConfigResource
 
+## 生命周期阶段。WARMUP 引导观众进场，RUNNING 正常 tick，TEARDOWN 下播收尾。
+enum LifecyclePhase { WARMUP, RUNNING, TEARDOWN }
+
 var group_manager: AudienceGroupManager
-var ranked_viewer_manager: RankedViewerManager
+var fan_profile_manager: FanProfileManager
 var active_anchor_context: Dictionary = {}
 var session_stats: StreamSessionStats
 var _tick_timer: Timer
 var _atmosphere_timer: Timer
 var _atmosphere_queue: Array[Dictionary] = []
 var _last_group_tick: float = 0.0
-var _last_ranked_tick: float = 0.0
+var _last_fan_tick: float = 0.0
+var _dynamic_fan_generator: DynamicFanGenerator = null
+var _entry_exit_summary: String = ""
+var _announced_online_groups: Dictionary = {}
+
+## 生命周期状态
+var _lifecycle_phase: LifecyclePhase = LifecyclePhase.WARMUP
+var _warmup_tick_count: int = 0
+
+## LLM 调用预算追踪（每个 tick 重置）
+var _llm_calls_this_tick: int = 0
+var _group_calls_this_tick: int = 0
+var _fan_calls_this_tick: int = 0
+var _dynamic_gen_this_tick: int = 0
 
 
-## 初始化会话统计、加载群体与榜上观众数据，并连接管理器信号。
-## 删除条件：当节点生命周期改为手动初始化或由场景实例化器统一管理时。
+## 初始化会话统计、加载群体与粉丝数据，并连接管理器信号。
 func _ready() -> void:
+	if Engine.is_editor_hint():
+		return
 	session_stats = _create_session_stats()
 	group_manager = get_node_or_null("观众群体管理器") as AudienceGroupManager
-	ranked_viewer_manager = get_node_or_null("榜上观众管理器") as RankedViewerManager
+	fan_profile_manager = get_node_or_null("粉丝管理器") as FanProfileManager
 	if group_manager != null and group_manager.groups.is_empty():
 		group_manager.load_profiles()
-	if ranked_viewer_manager != null and ranked_viewer_manager.viewers.is_empty():
-		ranked_viewer_manager.load_profiles()
+	if fan_profile_manager != null:
+		if fan_profile_manager.characters.is_empty():
+			fan_profile_manager.load_profiles()
+		if session_config != null and session_config.lifecycle != null:
+			fan_profile_manager.load_archived_fans(session_config.lifecycle.dynamic_fan_archive_path)
+	_ensure_dynamic_fan_generator()
 	_connect_manager_signals()
 	if auto_tick_enabled:
 		_start_tick_timer()
@@ -49,8 +69,6 @@ func _ready() -> void:
 
 
 ## 校验、构建元数据并发布一条观众事件结果，同时更新会话统计和主播上下文。
-## [param event_result] 待发布的观众事件结果
-## 删除条件：当事件发布流程被合并到事件总线或由 AudienceEventHub 统一接管时。
 func publish_result(event_result: AudienceEventResult) -> void:
 	if event_result == null:
 		push_warning("[观众调度器] publish_result 收到 null")
@@ -59,23 +77,20 @@ func publish_result(event_result: AudienceEventResult) -> void:
 	if validated_result == null:
 		push_warning("[观众调度器] 校验未通过，结果已丢弃 | type=%s | viewer=%s" % [event_result.result_type, event_result.viewer_name])
 		return
+	_handle_group_fan_activation(validated_result)
 	if _queue_atmosphere_messages(validated_result):
 		return
 	var publish_metadata := _build_publish_metadata(validated_result)
 	_apply_result_to_stats(validated_result)
 	if bool(publish_metadata.get("anchor_trigger", false)):
 		active_anchor_context = {
-			"viewer_id": validated_result.viewer_id,
+			"fan_id": str(publish_metadata.get("fan_id", "")),
 			"audience_group": validated_result.audience_group,
-			"viewer_role": str(publish_metadata.get("viewer_role", "")),
 		}
 	audience_event_ready.emit(validated_result.viewer_name, validated_result.text, publish_metadata)
 
 
 ## 接收主播完整回复文本，生成 anchor_reply_completed 事件并分发给对应观众。
-## [param full_text] 主播回复的完整文本
-## 返回生成的 AudienceEvent 实例。
-## 删除条件：当主播回复反馈机制改为由独立模块或信号链处理时。
 func receive_anchor_reply(full_text: String) -> AudienceEvent:
 	var event := AudienceEvent.new()
 	event.event_type = "anchor_reply_completed"
@@ -88,67 +103,79 @@ func receive_anchor_reply(full_text: String) -> AudienceEvent:
 	return event
 
 
+## 处理外部输入事件，绕过 tick 预算直接触发目标粉丝或群体。
+func handle_external_event(event: AudienceEvent) -> bool:
+	if event == null:
+		return false
+	event.livestream_context = _build_livestream_context()
+	var fan_id := str(event.metadata.get("fan_id", ""))
+	if fan_id != "" and fan_profile_manager != null:
+		var fan := _get_fan_profile(fan_id)
+		if fan == null:
+			return false
+		fan_profile_manager.submit_to_fan(fan_id, event, fan.wallet.to_llm_budget_labels())
+		return true
+	var group_id := str(event.metadata.get("group_id", event.target_group))
+	if group_id != "" and group_manager != null:
+		var profile := group_manager.get_profile(group_id)
+		return dispatch_group_event(group_id, event, profile, 1.0)
+	if event.source == "player" or event.event_type == "player":
+		var metadata := event.metadata.duplicate(true)
+		metadata["type"] = "player"
+		metadata["priority"] = int(metadata.get("priority", 30))
+		audience_event_ready.emit(str(metadata.get("user", "我")), event.content_text, metadata)
+		return true
+	return false
+
+
 ## 向指定观众群体分发事件，先校验触发分数再提交给群体管理器。
-## [param group_id] 目标群体标识
-## [param event] 观众输入事件
-## [param profile] 群体配置资源，包含触发阈值
-## [param trigger_score] 本次事件的触发分数
-## [param priority] 事件优先级，默认 -1 表示使用管理器默认值
-## 删除条件：当群体事件分发改为由 AudienceGroupManager 自行订阅事件源时。
-func dispatch_group_event(group_id: String, event: AudienceEvent, profile: AudienceGroupProfileResource, trigger_score: float, priority: int = -1) -> void:
+func dispatch_group_event(group_id: String, event: AudienceEvent, profile: AudienceGroupProfileResource, trigger_score: float, priority: int = -1) -> bool:
 	if group_manager == null or profile == null:
-		return
+		return false
 	if not profile.should_trigger_llm(trigger_score):
-		return
+		return false
 	var character := group_manager.get_group(group_id)
 	if character == null:
-		return
+		return false
 	event.livestream_context = _build_livestream_context()
 	group_manager.submit_to_group(group_id, event, priority)
+	return true
 
 
-## 向指定榜上观众分发事件，先校验钱包触发条件再提交给榜上观众管理器。
-## [param viewer_id] 观众唯一标识
-## [param event] 观众输入事件
-## [param event_intensity] 事件强度
-## [param parasocial_affinity] 准社会亲密度
-## [param loyalty] 忠诚度
-## [param now_seconds] 当前时间戳（秒）
-## [param priority] 事件优先级，默认 -1 表示使用管理器默认值
-## 删除条件：当榜上观众事件分发改为由 RankedViewerManager 自行订阅事件源时。
-func dispatch_ranked_viewer_event(
-	viewer_id: String,
+## 向指定 FanProfile 分发事件，先校验钱包触发条件再提交给粉丝管理器。
+func dispatch_fan_profile_event(
+	fan_id: String,
 	event: AudienceEvent,
 	event_intensity: float,
 	parasocial_affinity: float,
 	loyalty: float,
 	now_seconds: float,
 	priority: int = -1
-) -> void:
-	var viewer := _get_ranked_viewer(viewer_id)
-	if viewer == null:
-		return
-	if not viewer.wallet.should_trigger_llm(event_intensity, parasocial_affinity, loyalty, now_seconds):
-		return
+) -> bool:
+	var fan := _get_fan_profile(fan_id)
+	if fan == null:
+		return false
+	if not fan.wallet.should_trigger_llm(event_intensity, parasocial_affinity, loyalty, now_seconds):
+		return false
 	event.livestream_context = _build_livestream_context()
-	ranked_viewer_manager.submit_to_viewer(viewer_id, event, viewer.wallet.to_llm_budget_labels(), priority)
+	fan_profile_manager.submit_to_fan(fan_id, event, fan.wallet.to_llm_budget_labels(), priority)
+	return true
 
 
 ## 根据主播上下文构建直播间状态摘要。
-## 返回简短的中文描述（1-2 句话），供群体和榜上观众感知。
-## 删除条件：当直播间状态感知改为独立事件源时。
 func _build_livestream_context() -> String:
+	var suffix := ""
+	if not _entry_exit_summary.is_empty():
+		suffix = "\n观众进退场：%s" % _entry_exit_summary
 	if active_anchor_context.is_empty():
-		return "直播间安静，主播在待机中"
-	var viewer_id := str(active_anchor_context.get("viewer_id", ""))
-	if viewer_id != "":
-		return "主播正在和%s互动中" % viewer_id
-	return "主播正在直播中"
+		return "直播间安静，主播在待机中%s" % suffix
+	var fan_id := str(active_anchor_context.get("fan_id", ""))
+	if fan_id != "":
+		return "主播正在和%s互动中%s" % [fan_id, suffix]
+	return "主播正在直播中%s" % suffix
 
 
 ## 将已发布结果应用到会话统计（关注、礼物、SC）。
-## [param result] 已发布的观众事件结果
-## 删除条件：当会话统计改为由独立统计模块直接订阅 publish_result 时。
 func _apply_result_to_stats(result: AudienceEventResult) -> void:
 	if session_stats == null:
 		session_stats = _create_session_stats()
@@ -159,94 +186,88 @@ func _apply_result_to_stats(result: AudienceEventResult) -> void:
 			session_stats.apply_gift(result.gift_id, result.amount)
 		"sc":
 			session_stats.apply_sc(result.amount)
+	_apply_group_state_delta(result)
 
 
-## 连接群体管理器和榜上观众管理器的 audience_result_ready 信号到 publish_result。
-## 删除条件：当信号连接改为在场景编辑器中静态配置时。
+## 连接群体管理器和粉丝管理器的 audience_result_ready 信号到 publish_result。
 func _connect_manager_signals() -> void:
 	if group_manager != null and not group_manager.audience_result_ready.is_connected(publish_result):
 		group_manager.audience_result_ready.connect(publish_result)
-	if ranked_viewer_manager != null and not ranked_viewer_manager.audience_result_ready.is_connected(publish_result):
-		ranked_viewer_manager.audience_result_ready.connect(publish_result)
+	if fan_profile_manager != null and not fan_profile_manager.audience_result_ready.is_connected(publish_result):
+		fan_profile_manager.audience_result_ready.connect(publish_result)
 
 
 ## 校验消费类（SC、礼物）结果的钱包余额和额度限制，返回修正后的结果或 null。
-## [param result] 待校验的观众事件结果
-## 返回通过校验的结果，不通过返回 null。
-## 删除条件：当消费校验逻辑移入 ViewerWallet 或独立校验服务时。
 func _validate_result_for_publish(result: AudienceEventResult) -> AudienceEventResult:
 	if result.result_type != "sc" and result.result_type != "gift":
 		return result
-	var viewer := _get_ranked_viewer(result.viewer_id)
-	if viewer == null:
-		push_warning("消费结果缺少可校验的钱包: %s" % result.viewer_id)
+	var wallet_owner: Object = _get_fan_profile(result.fan_id) if _is_fan_profile_result(result) else null
+	if wallet_owner == null:
+		push_warning("消费结果缺少可校验的钱包: %s" % result.fan_id)
 		return null
 	var amount_intent := int(result.metadata.get("amount_intent", result.amount))
 	var action_type := result.result_type
-	var clamp_result := viewer.wallet.clamp_action_amount(action_type, amount_intent, {"gift_id": result.gift_id})
+	var wallet: Variant = wallet_owner.get("wallet")
+	var clamp_result: Dictionary = wallet.call("clamp_action_amount", action_type, amount_intent, {"gift_id": result.gift_id})
 	if not bool(clamp_result.get("valid", false)):
 		return null
 	var final_action_type := str(clamp_result.get("final_action_type", "message"))
 	result.result_type = final_action_type
 	result.amount = int(clamp_result.get("final_amount", 0))
+	result.metadata["action_type"] = final_action_type
+	result.metadata["amount"] = result.amount
 	if final_action_type == "sc" or final_action_type == "gift":
-		viewer.wallet.apply_spending(result.amount, Time.get_ticks_msec() / 1000.0)
+		wallet.call("apply_spending", result.amount, Time.get_ticks_msec() / 1000.0)
 	return result
 
 
 ## 根据结果类型构建发布元数据字典，包含类型、优先级、主播触发标记等。
-## [param result] 已通过校验的观众事件结果
-## 返回用于信号发射的元数据字典。
-## 删除条件：当元数据构建逻辑合并到 AudienceEventResult 自身的序列化方法时。
 func _build_publish_metadata(result: AudienceEventResult) -> Dictionary:
 	match result.result_type:
-		"ranked_viewer_message":
+		"fan_profile_message":
 			return {
-				"type": "core_viewer",
-				"viewer_id": result.viewer_id,
-				"viewer_role": "ranked_viewer",
+				"type": "fan_profile_intent",
+				"action_type": "message",
+				"fan_id": result.fan_id,
+				"is_core_fan": bool(result.metadata.get("is_core_fan", false)),
 				"anchor_trigger": _should_trigger_anchor("message"),
 				"anchor_priority": _get_anchor_priority("message", result.priority),
-				"anchor_reason": "ranked_viewer_message",
+				"anchor_reason": "fan_profile_message",
 			}
 		"sc":
 			return {
-				"type": "sc",
-				"viewer_id": result.viewer_id,
-				"viewer_role": "ranked_viewer",
+				"type": "fan_profile_intent",
+				"action_type": "sc",
+				"fan_id": result.fan_id,
+				"is_core_fan": bool(result.metadata.get("is_core_fan", false)),
 				"amount": result.amount,
+				"amount_intent": int(result.metadata.get("amount_intent", result.amount)),
 				"anchor_trigger": _should_trigger_anchor("sc"),
 				"anchor_priority": _get_anchor_priority("sc", result.priority),
-				"anchor_reason": "ranked_viewer_sc",
+				"anchor_reason": "fan_profile_sc",
 			}
 		"gift":
 			return {
-				"type": "gift",
-				"viewer_id": result.viewer_id,
-				"viewer_role": "ranked_viewer",
+				"type": "fan_profile_intent",
+				"action_type": "gift",
+				"fan_id": result.fan_id,
+				"is_core_fan": bool(result.metadata.get("is_core_fan", false)),
 				"gift_id": result.gift_id,
 				"amount": result.amount,
+				"amount_intent": int(result.metadata.get("amount_intent", result.amount)),
 				"anchor_trigger": _should_trigger_anchor("gift"),
 				"anchor_priority": _get_anchor_priority("gift", result.priority),
-				"anchor_reason": "ranked_viewer_gift",
+				"anchor_reason": "fan_profile_gift",
 			}
 		"follow":
 			return {
-				"type": "follow",
-				"viewer_id": result.viewer_id,
-				"viewer_role": "ranked_viewer",
+				"type": "fan_profile_intent",
+				"action_type": "follow",
+				"fan_id": result.fan_id,
+				"is_core_fan": bool(result.metadata.get("is_core_fan", false)),
 				"anchor_trigger": _should_trigger_anchor("follow"),
 				"anchor_priority": _get_anchor_priority("follow", result.priority),
-				"anchor_reason": "ranked_viewer_follow",
-			}
-		"message":
-			return {
-				"type": "core_viewer",
-				"viewer_id": result.viewer_id,
-				"viewer_role": "ranked_viewer",
-				"anchor_trigger": _should_trigger_anchor("message"),
-				"anchor_priority": _get_anchor_priority("message", result.priority),
-				"anchor_reason": "ranked_viewer_message",
+				"anchor_reason": "fan_profile_follow",
 			}
 		_:
 			var metadata := result.metadata.duplicate()
@@ -255,9 +276,6 @@ func _build_publish_metadata(result: AudienceEventResult) -> Dictionary:
 
 
 ## 将群体 LLM 的多条样本弹幕排入轻量发布队列。
-## 第一条立即发布，其余按 atmosphere_message_interval_seconds 逐条发布。
-## 返回 true 表示本次 result 已由氛围队列接管。
-## 删除条件：当直播氛围弹幕改为独立节点或外部平台事件流时。
 func _queue_atmosphere_messages(result: AudienceEventResult) -> bool:
 	if result.result_type != "normal":
 		return false
@@ -291,8 +309,6 @@ func _queue_atmosphere_messages(result: AudienceEventResult) -> bool:
 
 
 ## 获取氛围弹幕的发布用户名，优先使用 LLM 自生成的名字。
-## [param result] 观众事件结果。
-## 删除条件：当观众名字改为由外部配置或统一名字服务管理时。
 func _get_atmosphere_speaker_name(result: AudienceEventResult) -> String:
 	var group_id := str(result.metadata.get("audience_group", ""))
 	if group_id != "" and group_manager != null:
@@ -303,7 +319,6 @@ func _get_atmosphere_speaker_name(result: AudienceEventResult) -> String:
 
 
 ## 发布下一条氛围弹幕，并在队列未空时启动短间隔 timer。
-## 删除条件：当氛围弹幕播放节奏由独立节点负责时。
 func _publish_next_atmosphere_message() -> void:
 	if _atmosphere_queue.is_empty():
 		return
@@ -318,7 +333,6 @@ func _publish_next_atmosphere_message() -> void:
 
 
 ## 启动氛围弹幕 timer，避免一次 LLM 批量输出瞬间刷屏。
-## 删除条件：当氛围弹幕播放节奏由独立节点负责时。
 func _start_atmosphere_timer() -> void:
 	if _atmosphere_timer == null:
 		_atmosphere_timer = Timer.new()
@@ -329,46 +343,194 @@ func _start_atmosphere_timer() -> void:
 		_atmosphere_timer.start(atmosphere_message_interval_seconds)
 
 
-## 从榜上观众管理器中获取指定观众，管理器为空时返回 null。
-## [param viewer_id] 观众唯一标识
-## 返回 RankedViewerCharacter 实例或 null。
-## 删除条件：当查询逻辑改为直接调用 RankedViewerManager 的公开方法时。
-func _get_ranked_viewer(viewer_id: String) -> RankedViewerCharacter:
-	if ranked_viewer_manager == null:
+## 处理 Group LLM 输出的粉丝激活意图。
+func _handle_group_fan_activation(result: AudienceEventResult) -> void:
+	if result.result_type != "normal" or fan_profile_manager == null:
+		return
+	var raw_activation: Variant = result.metadata.get("fan_activation", {})
+	if not (raw_activation is Dictionary):
+		return
+	var activation: Dictionary = raw_activation
+	var intent := str(activation.get("intent", "none"))
+	if intent == "none":
+		return
+	var target_group := str(activation.get("target_affinity", result.audience_group))
+	if target_group.is_empty():
+		target_group = result.audience_group
+	var count := clampi(int(activation.get("count", 1)), 1, 5)
+	var woken_count := 0
+	if intent == "wake_existing" or intent == "need_new_fan":
+		woken_count = _wake_lurking_fans(target_group, count)
+	if intent == "need_new_fan":
+		for i in range(maxi(count - woken_count, 0)):
+			_request_dynamic_fan_generation(target_group, result, activation)
+
+
+## 从 lurking 粉丝中唤醒与目标群体最匹配的候选。
+func _wake_lurking_fans(target_group: String, count: int) -> int:
+	var candidates: Array[FanProfileCharacter] = []
+	for character: FanProfileCharacter in fan_profile_manager.characters.values():
+		if character.online_status != FanProfileCharacter.OnlineStatus.LURKING:
+			continue
+		if _fan_matches_group(character, target_group):
+			candidates.append(character)
+	candidates.sort_custom(func(a: FanProfileCharacter, b: FanProfileCharacter) -> bool:
+		return _fan_activation_score(a, target_group) > _fan_activation_score(b, target_group)
+	)
+	var now := Time.get_ticks_msec() / 1000.0
+	var woken := 0
+	for character: FanProfileCharacter in candidates:
+		if woken >= count:
+			break
+		character.online_status = FanProfileCharacter.OnlineStatus.ACTIVE
+		character.last_active_at = now
+		character.recent_activity = clampf(character.recent_activity + 0.1, 0.0, 1.0)
+		woken += 1
+	fan_profile_manager.recalculate_group_counts()
+	return woken
+
+
+## 判断粉丝是否贴合目标群体。
+func _fan_matches_group(fan: FanProfileCharacter, target_group: String) -> bool:
+	if target_group.is_empty():
+		return true
+	return fan.primary_group_id == target_group or float(fan.group_affinities.get(target_group, 0.0)) > 0.0
+
+
+## 计算粉丝被群体唤醒的优先级。
+func _fan_activation_score(fan: FanProfileCharacter, target_group: String) -> float:
+	var affinity := 1.0 if fan.primary_group_id == target_group else float(fan.group_affinities.get(target_group, 0.0))
+	return affinity * 0.45 + fan.recent_activity * 0.25 + fan.anchor_loyalty * 0.20 + fan.core_fan_score * 0.10
+
+
+## 在预算允许时发起动态 FanProfile 生成。
+func _request_dynamic_fan_generation(target_group: String, result: AudienceEventResult, activation: Dictionary) -> bool:
+	if not _can_dispatch_dynamic_fan_generation():
+		return false
+	var generator := _ensure_dynamic_fan_generator()
+	if generator == null:
+		return false
+	var profile := group_manager.get_profile(target_group) if group_manager != null else null
+	var context := {
+		"target_group": target_group,
+		"reason": str(activation.get("reason", result.reason)),
+		"livestream_context": _build_livestream_context(),
+		"existing_online_count": int(fan_profile_manager.group_online_counts.get(target_group, 0)),
+	}
+	if profile != null:
+		context["group_id"] = profile.group_id
+		context["group_identity_prompt"] = profile.group_identity_prompt
+		context["crowd_voice_prompt"] = profile.crowd_voice_prompt
+		context["spending_power"] = profile.spending_power
+	generator.request_generation(context, 1)
+	_dynamic_gen_this_tick += 1
+	_fan_calls_this_tick += 1
+	_llm_calls_this_tick += 1
+	return true
+
+
+## 确保动态粉丝生成器存在并连接回调。
+func _ensure_dynamic_fan_generator() -> DynamicFanGenerator:
+	if _dynamic_fan_generator != null:
+		return _dynamic_fan_generator
+	_dynamic_fan_generator = get_node_or_null("动态粉丝生成器") as DynamicFanGenerator
+	if _dynamic_fan_generator == null:
+		_dynamic_fan_generator = DynamicFanGenerator.new()
+		_dynamic_fan_generator.name = "动态粉丝生成器"
+		add_child(_dynamic_fan_generator)
+	if not _dynamic_fan_generator.fan_created.is_connected(_on_dynamic_fan_created):
+		_dynamic_fan_generator.fan_created.connect(_on_dynamic_fan_created)
+	return _dynamic_fan_generator
+
+
+## 动态 FanProfile 生成完成后加入粉丝管理器。
+func _on_dynamic_fan_created(profile: FanProfileResource) -> void:
+	if profile == null or fan_profile_manager == null:
+		return
+	var previous_group_counts := fan_profile_manager.group_online_counts.duplicate()
+	var character := fan_profile_manager.add_dynamic_fan(profile)
+	_entry_exit_summary = "%s进入直播间" % character.display_name
+	_append_group_entry_notices(previous_group_counts)
+	_sync_session_online_viewers_from_fans()
+	_publish_lifecycle_notice()
+
+
+func _get_fan_profile(fan_id: String) -> FanProfileCharacter:
+	if fan_profile_manager == null:
 		return null
-	return ranked_viewer_manager.get_viewer(viewer_id)
+	return fan_profile_manager.get_character(fan_id)
+
+
+func _is_fan_profile_result(result: AudienceEventResult) -> bool:
+	return str(result.metadata.get("type", "")) == "fan_profile_intent" or result.result_type == "fan_profile_message"
 
 
 ## 创建会话统计实例，优先使用 session_config 中的配置，否则使用默认构造。
-## 返回新建的 StreamSessionStats 实例。
-## 删除条件：当会话统计由外部注入或改为 autoload 单例时。
 func _create_session_stats() -> StreamSessionStats:
 	if session_config != null:
 		return session_config.create_session_stats()
 	return StreamSessionStats.new()
 
 
-## 将主播回复事件分发到对应的榜上观众或群体，优先匹配榜上观众。
-## [param event] 包含 viewer_id 或 audience_group 元数据的主播回复事件
-## 删除条件：当主播回复分发改为由事件总线路由时。
+## 将主播回复事件分发到对应的粉丝或群体，优先匹配粉丝。
 func _dispatch_anchor_reply_event(event: AudienceEvent) -> void:
-	var viewer_id := str(event.metadata.get("viewer_id", ""))
-	if viewer_id != "" and ranked_viewer_manager != null:
-		var viewer := _get_ranked_viewer(viewer_id)
-		if viewer != null:
-			ranked_viewer_manager.submit_to_viewer(viewer_id, event, viewer.wallet.to_llm_budget_labels())
+	var fan_id := str(event.metadata.get("fan_id", ""))
+	if fan_id != "" and fan_profile_manager != null:
+		var fan := _get_fan_profile(fan_id)
+		if fan != null:
+			_apply_anchor_reply_to_fan(fan, event.content_text)
+			_apply_anchor_reply_to_group(fan.primary_group_id)
+			fan_profile_manager.update_core_fan_statuses(Time.get_ticks_msec() / 1000.0)
 			return
 	var group_id := str(event.metadata.get("audience_group", ""))
 	if group_id != "" and group_manager != null:
-		var profile := group_manager.get_profile(group_id)
-		if profile != null:
-			dispatch_group_event(group_id, event, profile, session_config.anchor_reply_group_trigger_score if session_config != null else 1.0)
+		_apply_anchor_reply_to_group(group_id)
+
+
+## 主播回流只更新粉丝关系状态，不触发新的 FanProfile LLM。
+func _apply_anchor_reply_to_fan(fan: FanProfileCharacter, reply_text: String) -> void:
+	fan.anchor_affinity = clampf(fan.anchor_affinity + 0.03, 0.0, 1.0)
+	fan.anchor_loyalty = clampf(fan.anchor_loyalty + 0.02, 0.0, 1.0)
+	fan.recent_activity = clampf(fan.recent_activity + 0.08, 0.0, 1.0)
+	fan.online_status = FanProfileCharacter.OnlineStatus.ACTIVE
+	fan.last_active_at = Time.get_ticks_msec() / 1000.0
+	var summary := reply_text.strip_edges().left(80)
+	if summary != "":
+		var memory_line := "主播回应过我：%s" % summary
+		fan.memory_summary = memory_line if fan.memory_summary.is_empty() else "%s\n%s" % [fan.memory_summary, memory_line]
+	if fan_profile_manager != null:
+		fan_profile_manager.recalculate_group_counts()
+
+
+## 主播回流更新群体满意度和话题动量，不触发新的 Group LLM。
+func _apply_anchor_reply_to_group(group_id: String) -> void:
+	if group_id == "" or group_manager == null:
+		return
+	var profile := group_manager.get_profile(group_id)
+	if profile == null:
+		return
+	profile.satisfaction = clampf(profile.satisfaction + 0.03, 0.0, 1.0)
+	profile.topic_momentum = clampf(profile.topic_momentum + 0.02, 0.0, 1.0)
+
+
+## 应用群体工具输出中的状态增量。
+func _apply_group_state_delta(result: AudienceEventResult) -> void:
+	if result.audience_group == "" or group_manager == null:
+		return
+	var profile := group_manager.get_profile(result.audience_group)
+	if profile == null:
+		return
+	match str(result.metadata.get("satisfaction_delta", "flat")):
+		"up":
+			profile.satisfaction = clampf(profile.satisfaction + 0.04, 0.0, 1.0)
+		"down":
+			profile.satisfaction = clampf(profile.satisfaction - 0.04, 0.0, 1.0)
+	var topic_shift := str(result.metadata.get("topic_shift", "")).strip_edges()
+	if topic_shift != "":
+		profile.topic_momentum = clampf(profile.topic_momentum + 0.03, 0.0, 1.0)
 
 
 ## 判断指定结果类型是否应触发主播回复。
-## [param result_type] 结果类型（sc / gift / follow / message）
-## 返回是否应触发主播回复。
-## 删除条件：当触发判断逻辑移入 SessionConfigResource 或改为数据驱动配置时。
 func _should_trigger_anchor(result_type: String) -> bool:
 	if session_config == null:
 		return true
@@ -380,14 +542,10 @@ func _should_trigger_anchor(result_type: String) -> bool:
 		"follow":
 			return session_config.follow_triggers_anchor
 		_:
-			return session_config.ranked_message_triggers_anchor
+			return session_config.fan_message_triggers_anchor
 
 
 ## 获取指定结果类型对应的主播回复优先级，无配置时使用 fallback。
-## [param result_type] 结果类型（sc / gift / follow / message）
-## [param fallback] 无配置时的默认优先级
-## 返回主播回复优先级数值。
-## 删除条件：当优先级查询逻辑移入 SessionConfigResource 或改为数据驱动配置时。
 func _get_anchor_priority(result_type: String, fallback: int) -> int:
 	if session_config == null:
 		return fallback
@@ -403,8 +561,6 @@ func _get_anchor_priority(result_type: String, fallback: int) -> int:
 
 
 ## 启动周期性 tick 定时器，驱动观众事件生成。
-## 首轮短延迟启动，之后使用可配置随机间隔；LLM 触发仍受窗口预算约束。
-## 删除条件：当事件源改为外部直播平台推送时。
 func _start_tick_timer() -> void:
 	if not auto_tick_enabled:
 		return
@@ -417,87 +573,317 @@ func _start_tick_timer() -> void:
 		_tick_timer.start(maxf(initial_tick_delay_seconds, 0.1))
 
 
-## tick 超时回调：生成定时心跳事件，按窗口预算触发随机观众反应。
-## 删除条件：当事件源改为外部直播平台推送时。
+## tick 超时回调：根据生命周期阶段分发。
 func _on_tick() -> void:
-	if not auto_tick_enabled:
+	if _lifecycle_phase == LifecyclePhase.TEARDOWN:
 		return
+	_reset_tick_budget()
 	var now := Time.get_ticks_msec() / 1000.0
+	_update_fan_online_states(now)
 	var event := _create_tick_event()
-	_try_dispatch_group_tick(event, now)
-	_try_dispatch_ranked_tick(event, now)
+	match _lifecycle_phase:
+		LifecyclePhase.WARMUP:
+			_warmup_tick_count += 1
+			_try_dispatch_group_tick(event, now)
+			_try_dispatch_fan_tick(event, now)
+			var warmup_ticks := 5
+			if session_config != null and session_config.lifecycle != null:
+				warmup_ticks = session_config.lifecycle.warmup_duration_ticks
+			if _warmup_tick_count >= warmup_ticks:
+				_lifecycle_phase = LifecyclePhase.RUNNING
+		LifecyclePhase.RUNNING:
+			_try_dispatch_group_tick(event, now)
+			_try_dispatch_fan_tick(event, now)
 	if _tick_timer != null:
 		_tick_timer.start(_next_tick_interval())
 
 
 ## 创建 tick 心跳事件，强度随机低-中档。
-## 删除条件：当 tick 事件结构变更时。
 func _create_tick_event() -> AudienceEvent:
 	var event := AudienceEvent.new()
 	event.event_type = "tick_30s"
 	event.timestamp = Time.get_ticks_msec() / 1000.0
 	event.source = "system"
-	event.content_text = ""
+	event.content_text = _entry_exit_summary
 	var intensities := ["low", "normal", "normal", "normal", "high"]
 	event.intensity_label = intensities[randi() % intensities.size()]
 	return event
 
 
+## 更新粉丝在线状态：warmup 进场、active 衰减和观看时长累计。
+func _update_fan_online_states(now: float) -> void:
+	_entry_exit_summary = ""
+	if fan_profile_manager == null or session_config == null or session_config.lifecycle == null:
+		return
+	var previous_group_counts := fan_profile_manager.group_online_counts.duplicate()
+	_update_watch_durations(now)
+	match _lifecycle_phase:
+		LifecyclePhase.WARMUP:
+			_enter_waiting_fans(now, session_config.lifecycle.max_entries_per_tick)
+		LifecyclePhase.RUNNING:
+			_decay_active_fans(now)
+	fan_profile_manager.recalculate_group_counts()
+	_append_group_entry_notices(previous_group_counts)
+	_sync_session_online_viewers_from_fans()
+	_publish_lifecycle_notice()
+
+
+## 累计本场观看时长。
+func _update_watch_durations(now: float) -> void:
+	for character: FanProfileCharacter in fan_profile_manager.characters.values():
+		if character.online_status == FanProfileCharacter.OnlineStatus.OFFLINE:
+			continue
+		if character.entered_at <= 0.0:
+			character.entered_at = now
+		character.session_watch_duration = maxf(now - character.entered_at, character.session_watch_duration)
+
+
+## warmup 阶段按忠诚、CoreFan 分数和近期活跃排序，让粉丝逐步进场。
+func _enter_waiting_fans(now: float, max_count: int) -> void:
+	if max_count <= 0:
+		return
+	var waiting: Array[FanProfileCharacter] = []
+	for character: FanProfileCharacter in fan_profile_manager.characters.values():
+		if character.online_status == FanProfileCharacter.OnlineStatus.OFFLINE:
+			waiting.append(character)
+	waiting.sort_custom(func(a: FanProfileCharacter, b: FanProfileCharacter) -> bool:
+		return _entry_priority(a) > _entry_priority(b)
+	)
+	var entries: Array[String] = []
+	for character: FanProfileCharacter in waiting:
+		if entries.size() >= max_count:
+			break
+		character.enter_stream(now, _should_enter_active(character))
+		entries.append("%s进入直播间" % character.display_name)
+	if not entries.is_empty():
+		_entry_exit_summary = "；".join(entries)
+
+
+## 将 FanProfileManager 的在线粉丝数同步到会话统计。
+func _sync_session_online_viewers_from_fans() -> void:
+	if session_stats == null or fan_profile_manager == null:
+		return
+	session_stats.online_viewers = fan_profile_manager.get_online_fans().size()
+
+
+## 追加群体首次有在线粉丝时的进场提示，保证群体发言前先在弹幕区出现。
+func _append_group_entry_notices(previous_group_counts: Dictionary) -> void:
+	if group_manager == null or fan_profile_manager == null:
+		return
+	var entries: Array[String] = []
+	for group_id: String in fan_profile_manager.group_online_counts.keys():
+		var previous_count := int(previous_group_counts.get(group_id, 0))
+		var current_count := int(fan_profile_manager.group_online_counts.get(group_id, 0))
+		if previous_count > 0 or current_count <= 0 or bool(_announced_online_groups.get(group_id, false)):
+			continue
+		_announced_online_groups[group_id] = true
+		entries.append("%s进入直播间" % _get_group_display_name(group_id))
+	if entries.is_empty():
+		return
+	if _entry_exit_summary.is_empty():
+		_entry_exit_summary = "；".join(entries)
+	else:
+		_entry_exit_summary = "%s；%s" % [_entry_exit_summary, "；".join(entries)]
+
+
+## 获取群体展示名；缺少 profile 时回退到 group_id。
+func _get_group_display_name(group_id: String) -> String:
+	var profile := group_manager.get_profile(group_id) if group_manager != null else null
+	if profile == null or profile.display_name.strip_edges().is_empty():
+		return group_id
+	return profile.display_name
+
+
+## 发布观众进退场提示，作为氛围消息渲染，不进入主播回复缓冲。
+func _publish_lifecycle_notice() -> void:
+	if _entry_exit_summary.is_empty():
+		return
+	audience_event_ready.emit("系统", _entry_exit_summary, {
+		"type": "normal",
+		"atmosphere": true,
+		"anchor_trigger": false,
+		"audience_lifecycle": true,
+	})
+
+
+## 进场优先级：老粉和核心粉更早进场。
+func _entry_priority(fan: FanProfileCharacter) -> float:
+	return fan.anchor_loyalty * 0.45 + fan.anchor_affinity * 0.25 + fan.recent_activity * 0.20 + fan.core_fan_score * 0.10
+
+
+## 高活跃或核心粉进场时直接 active，其余先 lurking。
+func _should_enter_active(fan: FanProfileCharacter) -> bool:
+	return fan.is_core_fan or fan.recent_activity >= 0.65 or fan.anchor_loyalty >= 0.75
+
+
+## 长时间未互动的 active 粉丝退回 lurking。
+func _decay_active_fans(now: float) -> void:
+	var decay_seconds := session_config.lifecycle.active_decay_seconds
+	var changed: Array[String] = []
+	for character: FanProfileCharacter in fan_profile_manager.characters.values():
+		if character.online_status != FanProfileCharacter.OnlineStatus.ACTIVE:
+			continue
+		if character.last_active_at <= 0.0:
+			character.last_active_at = now
+			continue
+		if now - character.last_active_at >= decay_seconds:
+			character.online_status = FanProfileCharacter.OnlineStatus.LURKING
+			character.recent_activity = clampf(character.recent_activity - 0.1, 0.0, 1.0)
+			changed.append("%s暂时潜水" % character.display_name)
+	if not changed.is_empty():
+		_entry_exit_summary = "；".join(changed)
+
+
 ## 尝试向随机群体分发 tick 事件，遵守 LLM 调用预算窗口。
-## [param event] tick 事件
-## [param now] 当前时间（秒）
-## 删除条件：当群体触发逻辑改为独立调度器时。
 func _try_dispatch_group_tick(event: AudienceEvent, now: float) -> void:
 	if group_manager == null or group_manager.groups.is_empty():
+		return
+	if not _can_dispatch_group_llm():
 		return
 	var window := 30.0
 	if session_config != null:
 		window = session_config.group_llm_window_seconds
 	if _last_group_tick > 0.0 and now - _last_group_tick < window:
 		return
-	var keys := group_manager.groups.keys()
+	var keys: Array = []
+	if fan_profile_manager != null:
+		keys = group_manager.get_groups_with_online_fans(fan_profile_manager)
+	if keys.is_empty():
+		return
 	var group_id: String = keys[randi() % keys.size()]
 	var profile := group_manager.get_profile(group_id)
 	if profile == null:
 		return
 	var trigger_score := randf_range(0.3, 0.8)
-	dispatch_group_event(group_id, event, profile, trigger_score)
-	_last_group_tick = now
+	if dispatch_group_event(group_id, event, profile, trigger_score):
+		_group_calls_this_tick += 1
+		_llm_calls_this_tick += 1
+		_last_group_tick = now
 
 
-## 尝试向随机榜上观众分发 tick 事件，遵守 LLM 调用预算窗口。
-## 概率门只控制榜上观众稀有度，不作为主要冷场来源。
-## [param event] tick 事件
-## [param now] 当前时间（秒）
-## 删除条件：当榜上观众触发逻辑改为独立调度器时。
-func _try_dispatch_ranked_tick(event: AudienceEvent, now: float) -> void:
-	if ranked_viewer_manager == null or ranked_viewer_manager.viewers.is_empty():
+## 尝试向随机在线粉丝分发 tick 事件，遵守 LLM 调用预算窗口。
+func _try_dispatch_fan_tick(event: AudienceEvent, now: float) -> void:
+	if fan_profile_manager == null:
 		return
-	if randf() > ranked_tick_probability:
+	if not _can_dispatch_fan_llm():
+		return
+	var trigger_count := _calculate_fan_trigger_count()
+	var candidates := fan_profile_manager.select_candidates(trigger_count)
+	if candidates.is_empty():
+		candidates = fan_profile_manager.get_online_fans()
+	if candidates.is_empty():
 		return
 	var window := 30.0
 	if session_config != null:
-		window = session_config.ranked_viewer_llm_window_seconds
-	if _last_ranked_tick > 0.0 and now - _last_ranked_tick < window:
+		window = session_config.fan_profile_llm_window_seconds
+	if _last_fan_tick > 0.0 and now - _last_fan_tick < window:
 		return
-	var keys := ranked_viewer_manager.viewers.keys()
-	var viewer_id: String = keys[randi() % keys.size()]
-	var viewer := _get_ranked_viewer(viewer_id)
-	if viewer == null:
-		return
-	var intensity := randf_range(0.3, 0.7)
-	dispatch_ranked_viewer_event(
-		viewer_id, event, intensity,
-		viewer.wallet.support_motivation,
-		viewer.wallet.visibility_reward,
-		now
+	candidates.shuffle()
+	for fan: FanProfileCharacter in candidates:
+		if not _can_dispatch_fan_llm():
+			break
+		var intensity := randf_range(0.3, 0.7)
+		if dispatch_fan_profile_event(
+			fan.fan_id,
+			event,
+			intensity,
+			fan.anchor_affinity,
+			fan.anchor_loyalty,
+			now
+		):
+			_fan_calls_this_tick += 1
+			_llm_calls_this_tick += 1
+			_last_fan_tick = now
+
+
+## 按当前会话热度、活跃度和在线人数计算本窗口 FanProfile 候选数量。
+func _calculate_fan_trigger_count() -> int:
+	if session_config == null or session_stats == null:
+		return 1
+	return session_config.calculate_fan_profile_trigger_count(
+		session_stats.online_viewers,
+		clampf(session_stats.heat / 100.0, 0.0, 1.0),
+		session_stats.average_activity
 	)
-	_last_ranked_tick = now
 
 
 ## 生成下一次 tick 间隔，保证配置反转时仍有有效范围。
-## 删除条件：当 tick 调度迁移到独立 scheduler 时。
 func _next_tick_interval() -> float:
 	var min_seconds := maxf(tick_interval_min_seconds, 0.1)
 	var max_seconds := maxf(tick_interval_max_seconds, min_seconds)
 	return randf_range(min_seconds, max_seconds)
+
+
+## 开始下播收尾流程。
+func begin_teardown() -> void:
+	_lifecycle_phase = LifecyclePhase.TEARDOWN
+	if _tick_timer != null:
+		_tick_timer.stop()
+	_evaluate_persistence()
+	if fan_profile_manager != null and session_config != null and session_config.lifecycle != null:
+		fan_profile_manager.archive_persistent_fans(session_config.lifecycle.dynamic_fan_archive_path)
+		fan_profile_manager.clear_session_only_fans()
+	_reset_group_runtime_state()
+	_announced_online_groups.clear()
+
+
+## 评估动态 FanProfile 持久化：满足条件的 SESSION_ONLY 粉丝升级为 PERSISTENT。
+func _evaluate_persistence() -> void:
+	if fan_profile_manager == null or session_config == null or session_config.lifecycle == null:
+		return
+	var threshold := session_config.lifecycle.persistence_loyalty_threshold
+	for character in fan_profile_manager.characters.values():
+		if character.profile_persistence != FanProfileResource.Persistence.SESSION_ONLY:
+			continue
+		if not character.memory_summary.is_empty() and character.anchor_loyalty >= threshold:
+			character.profile_persistence = FanProfileResource.Persistence.PERSISTENT
+
+
+## 下播时重置群体运行时状态，避免上一场 topic/mood 泄漏到下一场。
+func _reset_group_runtime_state() -> void:
+	if group_manager == null:
+		return
+	for profile: AudienceGroupProfileResource in group_manager.profiles.values():
+		profile.topic_momentum = 0.0
+		profile.mood = "neutral"
+
+
+## 判断是否可以发起 Group LLM 调用。
+func _can_dispatch_group_llm() -> bool:
+	var budget := _get_llm_budget()
+	if budget == null:
+		return true
+	return _group_calls_this_tick < budget.max_group_llm_per_tick and _llm_calls_this_tick < budget.max_total_llm_per_tick
+
+
+## 判断是否可以发起 FanProfile LLM 调用。
+func _can_dispatch_fan_llm() -> bool:
+	var budget := _get_llm_budget()
+	if budget == null:
+		return true
+	return _fan_calls_this_tick < budget.max_fan_profile_llm_per_tick and _llm_calls_this_tick < budget.max_total_llm_per_tick
+
+
+## 判断是否可以发起动态 FanProfile 生成调用。
+func _can_dispatch_dynamic_fan_generation() -> bool:
+	var budget := _get_llm_budget()
+	if budget == null:
+		return true
+	return _dynamic_gen_this_tick < budget.max_dynamic_fan_generation_per_tick \
+		and _fan_calls_this_tick < budget.max_fan_profile_llm_per_tick \
+		and _llm_calls_this_tick < budget.max_total_llm_per_tick
+
+
+## 重置单 tick LLM 预算计数。
+func _reset_tick_budget() -> void:
+	_llm_calls_this_tick = 0
+	_group_calls_this_tick = 0
+	_fan_calls_this_tick = 0
+	_dynamic_gen_this_tick = 0
+
+
+## 获取 LLM 预算配置。
+func _get_llm_budget() -> LLMBudgetConfig:
+	if session_config != null:
+		return session_config.llm_budget
+	return null

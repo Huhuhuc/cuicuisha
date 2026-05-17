@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="AudienceGroupProfileResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://script/audience/resources/AudienceGroupProfileResource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+group_id = "cp_fans"
+display_name = "CP粉"
+group_identity_prompt = "你是一群CP粉的集体意识。你们热衷于脑补主播与其他角色之间的关系互动，对任何蛛丝马迹的互动都极度敏感，善于从细节中嗑到糖。"
+crowd_voice_prompt = "刷'嗑到了'、'这对是真的'、'好嗑'、'我超爱'等嗑CP相关短句，善于发现互动细节并复读放大，喜欢用CP名和相关梗。"
+message_priority = 5
+min_performance_level = 4
+group_size = 300
+activity = 0.55
+satisfaction = 0.45
+spending_power = 0.4
+parasocial_affinity = 0.65
+social_interaction_score = 0.8
+support_motivation = 0.5
+status_display_need = 0.4
+group_trigger_threshold = 0.4
+topic_momentum = 0.5
+mood = "positive"
+fan_activation_policy = "normal"
+trigger_keywords = ["互动", "关系", "暧昧", "CP", "甜"]

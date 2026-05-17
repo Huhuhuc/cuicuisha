@@ -6,9 +6,9 @@ const COVERED_SCRIPTS: Array[String] = [
 	"res://script/audience/groups/AudienceGroupProfile.gd",
 	"res://script/audience/resources/AudienceGroupProfileResource.gd",
 	"res://script/audience/resources/AudienceSessionConfigResource.gd",
-	"res://script/audience/resources/RankedViewerProfileResource.gd",
-	"res://script/audience/ranked_viewers/RankedViewerWallet.gd",
-	"res://script/audience/ranked_viewers/RankedViewerAction.gd",
+	"res://script/audience/fans/FanProfileResource.gd",
+	"res://script/audience/fans/FanWallet.gd",
+	"res://script/audience/fans/FanAction.gd",
 ]
 
 
@@ -34,8 +34,8 @@ func test_stream_session_stats_tracks_confirmed_revenue_and_snapshot() -> void:
 
 func test_audience_group_profile_uses_formula_without_exposing_coefficients() -> void:
 	var profile := AudienceGroupProfileResource.new()
-	profile.group_id = "appearance"
-	profile.display_name = "颜值观众"
+	profile.group_id = "meme_fans"
+	profile.display_name = "梗粉"
 	profile.group_size = 1000
 	profile.activity = 0.5
 	profile.satisfaction = 0.6
@@ -53,19 +53,19 @@ func test_audience_group_profile_uses_formula_without_exposing_coefficients() ->
 
 
 func test_resource_assets_load_editor_visible_defaults() -> void:
-	var group: AudienceGroupProfileResource = load("res://resources/audience/groups/appearance.tres")
-	var viewer: RankedViewerProfileResource = load("res://resources/audience/ranked_viewers/fan_001.tres")
+	var group: AudienceGroupProfileResource = load("res://resources/audience/groups/dialogue.tres")
+	var fan: FanProfileResource = load("res://resources/audience/fans/fan_001.tres")
 	var session: AudienceSessionConfigResource = load("res://resources/audience/session/default_session.tres")
 
-	assert_eq(group.group_id, "appearance")
-	assert_eq(group.display_name, "颜值观众")
-	assert_eq(viewer.viewer_id, "fan_001")
-	assert_gt(viewer.create_wallet().session_budget, 0)
+	assert_eq(group.group_id, "dialogue_fans")
+	assert_eq(group.display_name, "对话粉")
+	assert_eq(fan.fan_id, "fan_001")
+	assert_gt(fan.create_wallet().session_budget, 0)
 	assert_eq(session.create_session_stats().stream_id, "local_session")
 
 
-func test_ranked_viewer_wallet_clamps_sc_and_hides_raw_budget() -> void:
-	var wallet := RankedViewerWallet.new()
+func test_fan_wallet_clamps_sc_and_hides_raw_budget() -> void:
+	var wallet := FanWallet.new()
 	wallet.income_level = "low"
 	wallet.session_budget = 100
 	wallet.monthly_spend_limit = 100
@@ -87,8 +87,8 @@ func test_ranked_viewer_wallet_clamps_sc_and_hides_raw_budget() -> void:
 	assert_gt(wallet.cooldown_until, 12.0)
 
 
-func test_ranked_viewer_wallet_trigger_respects_budget_control_and_cooldown() -> void:
-	var wallet := RankedViewerWallet.new()
+func test_fan_wallet_trigger_respects_budget_control_and_cooldown() -> void:
+	var wallet := FanWallet.new()
 	wallet.session_budget = 200
 	wallet.monthly_spend_limit = 200
 	wallet.disposable_budget = 200
@@ -106,8 +106,8 @@ func test_ranked_viewer_wallet_trigger_respects_budget_control_and_cooldown() ->
 	assert_false(wallet.should_trigger_llm(1.0, 0.8, 0.8, 40.0))
 
 
-func test_ranked_viewer_action_parses_valid_json() -> void:
-	var action := RankedViewerAction.from_json_text('{"action_type":"sc","message":"辛苦了","gift_id":"","amount_intent":100,"sc_speech_act":"expressive","memory_update":"记住主播感谢过我","reason":"想支持"}')
+func test_fan_action_parses_valid_json() -> void:
+	var action := FanAction.from_json_text('{"action_type":"sc","message":"辛苦了","gift_id":"","amount_intent":100,"sc_speech_act":"expressive","memory_update":"记住主播感谢过我","reason":"想支持"}')
 
 	assert_true(action.valid)
 	assert_eq(action.action_type, "sc")
@@ -116,8 +116,8 @@ func test_ranked_viewer_action_parses_valid_json() -> void:
 	assert_eq(action.memory_update, "记住主播感谢过我")
 
 
-func test_ranked_viewer_action_rejects_invalid_json() -> void:
-	var action := RankedViewerAction.from_json_text("not json")
+func test_fan_action_rejects_invalid_json() -> void:
+	var action := FanAction.from_json_text("not json")
 
 	assert_false(action.valid)
 	assert_ne(action.error_message, "")

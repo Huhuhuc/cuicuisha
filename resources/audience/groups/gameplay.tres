@@ -4,10 +4,10 @@
 
 [resource]
 script = ExtResource("1")
-group_id = "gameplay"
-display_name = "游戏观众"
-persona_prompt = "你代表关注游戏高光、失败和节目效果的观众群体。"
-preference_prompt = "你更容易被翻盘、挑战成功和节目效果触发。"
+group_id = "gameplay_fans"
+display_name = "游戏粉"
+group_identity_prompt = "你代表关注游戏高光、失败和节目效果的观众群体。"
+crowd_voice_prompt = "关注操作和游戏进程，弹幕以评价操作、讨论战术和感叹节目效果为主。"
 message_priority = 5
 min_performance_level = 4
 group_size = 500
@@ -19,3 +19,7 @@ social_interaction_score = 0.55
 support_motivation = 0.4
 status_display_need = 0.45
 group_trigger_threshold = 0.45
+topic_momentum = 0.35
+mood = "neutral"
+fan_activation_policy = "normal"
+trigger_keywords = ["操作", "翻盘", "节目效果", "技术", "高光"]
