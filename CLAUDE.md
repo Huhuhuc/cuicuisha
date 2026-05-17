@@ -51,7 +51,8 @@
 ```
 config/             # LLM Provider、公用模型配置、本地密钥
 config/audience/    # 观众配置补充目录
-scene/              # Godot 场景文件（Entry / LiveStream / Vtuber / GiftEffect / ScPanel）
+scene/              # Godot 场景文件（Entry / LiveStream / Vtuber）
+scene/prefab/       # 独立场景 prefab（GiftEffect / ScPanel 等，由 LiveStream 实例化）
 script/LLM/         # LLM 集成层（Provider、请求、消息、工具、工具调用）
 script/vtuber/      # VTuber 角色、Live2D 控制、角色配置、Live2D Function Calling 工具
 script/livestream/  # 直播主场景、主播运行时、弹幕、SC 面板、礼物特效、礼物资源脚本
@@ -63,6 +64,7 @@ third_party/        # git 子模块（gd_cubism、live-scene）
 test/               # GUT 测试，按模块分为 unit / integration
 tools/              # 项目内验证脚本，例如覆盖率门禁
 docs/superpowers/   # specs / plans 设计与实施计划
+docs/reference/     # 外部参考资料与调研文档
 .claude/skills/     # 项目级技能说明
 .codex/config.toml  # Codex MCP 配置
 .mcp.json           # MCP 客户端配置
@@ -122,10 +124,31 @@ docs/superpowers/   # specs / plans 设计与实施计划
 
 关键要求：
 
-- `VtuberCharacter` 是表现完成门：只有 `presentation_completed` 后，`AnchorRuntime` 才继续处理下一条主播消息。
+- `VtuberCharacter` 是表现完成门：只有 `presentation_completed` 后，`AnchorRuntime` 才继续下一轮。
 - 假流式字幕由 `fake_stream_enabled`、`fake_stream_chars_per_second`、`fake_stream_punctuation_pause` 控制。
 - 对话文本先生成，Live2D 控制再分析并触发表情/动作；字幕应在表情开始后逐步显示。
 - `response_error` 会释放 `AnchorRuntime` 队列锁并继续下一条。
+
+### 主播自驱循环
+
+`AnchorRuntime` 启动后立即进入自驱循环，无需外部触发即可持续输出直播内容。
+
+轮次类型：
+
+| 类型 | 说明 |
+|------|------|
+| `self_driven` | 自驱轮：主播自主发言，观众弹幕作为上下文注入 |
+| `audience_response` | 观众回复轮：高优先级观众事件触发主播回应 |
+| `gift_sc_response` | 礼物/SC 回复轮：独立谢礼物通道，与自驱轮串行 |
+| `system_direct` | 系统直发轮：跳过 LLM，直接输出指定文本 |
+
+自驱循环机制：
+
+- 每轮自驱开始时快照观众事件缓冲，轮结束后清空已消费快照。
+- Gift/SC 回复走独立通道，不占用自驱轮；连续谢礼物有上限（`MAX_CONSECUTIVE_GIFT_SC`），防止自驱饥饿。
+- 观众事件通过 `buffer_audience_event()` 缓冲，自驱轮消费快照作为上下文。
+- LLM 使用 `speak` 工具分段输出语段，`VtuberCharacter` 收集后按顺序假流式显示。
+- 错误退避：连续错误时暂停自驱，指数退避后重试。
 
 ### 观众事件管线
 
@@ -177,7 +200,7 @@ AudienceDirector tick / anchor_reply_completed / 外部事件
 | 类 | 脚本 | 职责 |
 |----|------|------|
 | `LiveStream` | `script/livestream/LiveStream.gd` | 主场景控制器：观众事件分发、弹幕/SC/礼物渲染、主播消息提交 |
-| `AnchorRuntime` | `script/livestream/AnchorRuntime.gd` | 主播运行时队列：按优先级串行提交、转发字幕、回流主播回复 |
+| `AnchorRuntime` | `script/livestream/AnchorRuntime.gd` | 主播运行时：自驱循环调度、观众事件快照、gift/SC 独立通道、字幕转发、回复回流 |
 | `DanmakuLabel` | `script/livestream/DanmakuLabel.gd` | 飘屏弹幕 Label |
 | `ScPanel` | `script/livestream/ScPanel.gd` | SC 面板 |
 | `GiftEffect` | `script/livestream/GiftEffect.gd` | 礼物特效 |
@@ -212,6 +235,7 @@ AudienceDirector tick / anchor_reply_completed / 外部事件
 | `set_expression` | `script/vtuber/tools/SetExpressionTool.gd` | 切换表情（`exp_01` ~ `exp_08`） |
 | `set_motion` | `script/vtuber/tools/SetMotionTool.gd` | 播放动作（Idle/默认组，优先级 0-3） |
 | `set_parameters` | `script/vtuber/tools/SetParametersTool.gd` | 微调 Live2D 参数（眼部、眉毛、嘴型、头部旋转） |
+| `speak` | `script/vtuber/tools/SpeakTool.gd` | 主播分段语段输出，LLM 一次响应中可多次调用 |
 | `submit_audience_group_reaction` | `script/audience/tools/SubmitAudienceGroupReactionTool.gd` | 群体观众提交弹幕/反应结果 |
 | `submit_ranked_viewer_action` | `script/audience/tools/SubmitRankedViewerActionTool.gd` | 榜上观众提交 message / sc / gift / follow 行动 |
 

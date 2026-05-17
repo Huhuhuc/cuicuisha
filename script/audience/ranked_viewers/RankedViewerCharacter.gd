@@ -1,6 +1,6 @@
 @tool
 class_name RankedViewerCharacter
-extends "res://script/vtuber/BaseCharacterLLM.gd"
+extends BaseAICharacter
 
 ## LLM 驱动的榜上观众人格。
 ## 每个实例代表一个持久粉丝，独立保存 prompt、history、memory 和 wallet。
@@ -10,7 +10,11 @@ extends "res://script/vtuber/BaseCharacterLLM.gd"
 ## [param result] 观众行动结果（消息、SC、礼物、关注等）。
 signal audience_result_ready(result: AudienceEventResult)
 
+
+## 观众的唯一标识
 @export var viewer_id: String = ""
+
+## 观众显示名称，直播间展示用。
 @export var display_name: String = "榜上观众"
 @export_multiline var persona_prompt: String = ""
 @export_multiline var speech_style: String = ""
