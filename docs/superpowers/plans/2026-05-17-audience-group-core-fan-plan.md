@@ -1,0 +1,1691 @@
+# 观众群体与 CoreFan 编排 实施计划
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 将 RankedViewer 系统迁移为 FanProfile/CoreFan 架构，新增观众在线状态、直播生命周期、三路径编排和 LLM 调用预算。
+
+**Architecture:** Group 主导编排不变，RankedViewer 更名为 FanProfile 并增加在线状态和 CoreFan 运行时判定。AudienceDirector 拆分为事件驱动、周期调度、回流三条路径。动态 FanProfile 由独立 LLM 调用生成。LLM Function Calling 工具同步重设计。
+
+**Tech Stack:** Godot 4.6, GDScript, OpenAI-compatible Function Calling, BaseAICharacter LLM 管线
+
+**Spec:** `docs/superpowers/specs/2026-05-17-audience-group-core-fan-design.md`
+
+---
+
+## File Structure
+
+### 新建文件
+
+| 文件 | 职责 |
+|------|------|
+| `script/audience/fans/FanProfileResource.gd` | FanProfile 资源定义，含钱包、在线、关系字段 |
+| `script/audience/fans/FanWallet.gd` | 粉丝钱包，继承 RankedViewerWallet 逻辑并扩展 |
+| `script/audience/fans/FanAction.gd` | FanProfile LLM 输出解析，含 status_change 字段 |
+| `script/audience/fans/CoreFanScorer.gd` | CoreFan 加权评分和升降级判定 |
+| `script/audience/fans/FanProfileCharacter.gd` | FanProfile LLM 角色，含在线状态和 CoreFan 集成 |
+| `script/audience/fans/FanProfileManager.gd` | FanProfile 生命周期管理，含在线状态、动态生成、进退场 |
+| `script/audience/fans/DynamicFanGenerator.gd` | LLM 驱动的动态 FanProfile 生成器 |
+| `script/audience/tools/SubmitFanProfileActionTool.gd` | FanProfile 行动提交工具 |
+| `script/audience/tools/GenerateFanProfileTool.gd` | 动态 FanProfile 生成工具 |
+| `script/audience/resources/LLMBudgetConfig.gd` | LLM 调用预算配置 |
+| `script/audience/resources/StreamLifecycleConfig.gd` | 直播生命周期配置（warmup、teardown） |
+
+### 修改文件
+
+| 文件 | 变更 |
+|------|------|
+| `script/audience/tools/SubmitAudienceGroupReactionTool.gd` | 新增 fan_activation、satisfaction_delta、topic_shift 参数 |
+| `script/audience/groups/AudienceGroupCharacter.gd` | 解析新工具输出字段 |
+| `script/audience/groups/AudienceGroupManager.gd` | 新增 group_online_count / group_active_count 聚合 |
+| `script/audience/resources/AudienceGroupProfileResource.gd` | 新增 group_identity_prompt、crowd_voice_prompt、topic_momentum、fan_activation_policy |
+| `script/audience/resources/AudienceSessionConfigResource.gd` | 新增 lifecycle config、LLM budget config、buffer weight config |
+| `script/audience/AudienceDirector.gd` | 三路径编排、LLM 预算、生命周期、加权 buffer |
+| `script/audience/events/AudienceEventResult.gd` | 新增 fan_profile 系列工厂方法，替代 ranked_viewer 系列 |
+| `script/livestream/AnchorRuntime.gd` | audience_buffer 从计数改为加权累加 |
+| `script/livestream/LiveStream.gd` | 适配新 metadata 格式 |
+| `scene/LiveStream.tscn` | 榜上观众管理器 → 粉丝管理器，脚本和资源配置更新 |
+
+### 删除文件（最后阶段）
+
+| 文件 |
+|------|
+| `script/audience/ranked_viewers/RankedViewerManager.gd` |
+| `script/audience/ranked_viewers/RankedViewerCharacter.gd` |
+| `script/audience/ranked_viewers/RankedViewerWallet.gd` |
+| `script/audience/ranked_viewers/RankedViewerAction.gd` |
+| `script/audience/tools/SubmitRankedViewerActionTool.gd` |
+| `script/audience/resources/RankedViewerProfileResource.gd` |
+| `resources/audience/groups/appearance.tres` |
+
+### 新建资源文件
+
+| 文件 |
+|------|
+| `resources/audience/groups/girlfriend_fans.tres` |
+| `resources/audience/groups/cp_fans.tres` |
+| `resources/audience/groups/meme_fans.tres` |
+| `resources/audience/groups/data_support_fans.tres` |
+| `resources/audience/groups/critical_fans.tres` |
+| `resources/audience/fans/fan_001.tres`（从 ranked_viewers/fan_001.tres 迁移） |
+
+---
+
+## Phase 1: 数据层
+
+### Task 1: FanProfileResource
+
+**Files:**
+- Create: `script/audience/fans/FanProfileResource.gd`
+
+FanProfileResource 替代 RankedViewerProfileResource，新增在线状态、群体亲和度、CoreFan 相关字段。钱包参数保留在资源内用于初始化 FanWallet。
+
+```gdscript
+## 粉丝档案资源，定义单个粉丝的人设、关系、群体亲和度和消费钱包参数。
+## 由 FanProfileManager 在运行时加载，驱动粉丝的弹幕生成、消费行为和 CoreFan 判定。
+class_name FanProfileResource
+extends Resource
+
+enum Persistence { SESSION_ONLY, PERSISTENT }
+
+## 粉丝唯一标识。
+@export var fan_id: String = ""
+## UI 显示名称。
+@export var display_name: String = ""
+## 主要所属群体 ID。
+@export var primary_group_id: String = ""
+## 群体亲和度权重映射，如 {"girlfriend_fans": 0.8, "dialogue_fans": 0.5}。
+@export var group_affinities: Dictionary = {}
+## 人设描述，用于 LLM 上下文。
+@export_multiline var persona_prompt: String = ""
+## 说话风格描述。
+@export_multiline var speech_style: String = ""
+## 与主播的关系描述。
+@export_multiline var relationship_to_anchor: String = ""
+## 记忆摘要，由系统动态维护。
+@export_multiline var memory_summary: String = ""
+## 主播忠诚度，0.0-1.0，影响 CoreFan 评分和进退场概率。
+@export_range(0.0, 1.0, 0.01) var anchor_loyalty: float = 0.3
+## 主播亲密度，0.0-1.0。
+@export_range(0.0, 1.0, 0.01) var anchor_affinity: float = 0.2
+## 弹幕影响力，0.0-1.0，高影响粉丝更容易被其他观众跟风。
+@export_range(0.0, 1.0, 0.01) var chat_influence: float = 0.3
+## 被认可需求，0.0-1.0，高需求粉丝更渴望主播回应。
+@export_range(0.0, 1.0, 0.01) var recognition_need: float = 0.3
+## 消息队列优先级，0-100，越高越优先。
+@export_range(0, 100, 1) var message_priority: int = 15
+## 最低演出等级，1-5，对应 config/model_setting.cfg 的 performance_level。
+@export_range(1, 5, 1) var min_performance_level: int = 4
+## 持久化模式。静态粉丝默认 persistent，动态粉丝默认 session_only。
+@export var profile_persistence: Persistence = Persistence.PERSISTENT
+
+@export_group("Wallet")
+@export var income_level: String = "normal"
+@export var disposable_budget: int = 300
+@export var session_budget: int = 300
+@export var monthly_spend_limit: int = 1000
+@export var base_tip_unit: int = 10
+@export var preferred_gift_ids: Array[String] = ["heart", "star"]
+@export var max_single_sc: int = 200
+@export_range(0.0, 1.0, 0.01) var risk_tolerance: float = 0.5
+@export_range(0.0, 1.0, 0.01) var spending_impulse: float = 0.4
+@export_range(0.0, 1.0, 0.01) var value_sensitivity: float = 0.4
+@export_range(0.0, 1.0, 0.01) var perceived_control: float = 0.8
+@export_range(0.0, 1.0, 0.01) var spending_fatigue: float = 0.0
+@export var cooldown_after_spending: float = 10.0
+@export_range(0.0, 1.0, 0.01) var trigger_threshold: float = 0.45
+
+
+## 根据 .tres 中的钱包参数创建 FanWallet 运行时实例。
+func create_wallet() -> FanWallet:
+	var wallet := FanWallet.new()
+	wallet.income_level = income_level
+	wallet.disposable_budget = disposable_budget
+	wallet.session_budget = session_budget
+	wallet.monthly_spend_limit = monthly_spend_limit
+	wallet.base_tip_unit = base_tip_unit
+	wallet.preferred_gift_ids = preferred_gift_ids.duplicate()
+	wallet.max_single_sc = max_single_sc
+	wallet.risk_tolerance = risk_tolerance
+	wallet.impulse = spending_impulse
+	wallet.value_sensitivity = value_sensitivity
+	wallet.perceived_control = perceived_control
+	wallet.fatigue = spending_fatigue
+	wallet.cooldown_after_spending = cooldown_after_spending
+	wallet.trigger_threshold = trigger_threshold
+	return wallet
+```
+
+- [ ] **Step 1:** 创建 `script/audience/fans/` 目录和 `FanProfileResource.gd`
+- [ ] **Step 2:** 在 Godot 编辑器中验证资源可以被 Inspector 正确加载（MCP: get_scene_tree 检查无报错）
+- [ ] **Step 3:** Commit: `feat: add FanProfileResource replacing RankedViewerProfileResource`
+
+---
+
+### Task 2: FanWallet
+
+**Files:**
+- Create: `script/audience/fans/FanWallet.gd`
+
+FanWallet 继承 RankedViewerWallet 的全部经济逻辑（spend_score 计算、clamp_action_amount、to_llm_budget_labels），重命名为粉丝钱包语义。核心公式和标签映射不变，仅调整命名。
+
+```gdscript
+## 粉丝钱包，管理消费预算、疲劳和 LLM 语义标签。
+## 继承 RankedViewerWallet 的经济逻辑，更名为粉丝语义。
+## LLM 只能读取 to_llm_budget_labels() 输出的语义标签，不能读取内部数字。
+class_name FanWallet
+extends RefCounted
+
+const DEFAULT_TRIGGER_THRESHOLD: float = 0.45
+
+var income_level: String = "normal"
+var disposable_budget: int = 300
+var session_budget: int = 300
+var monthly_spend_limit: int = 1000
+var spent_this_session: int = 0
+var spent_this_month: int = 0
+var lifetime_spend: int = 0
+var base_tip_unit: int = 10
+var preferred_gift_ids: Array[String] = ["heart", "star"]
+var max_single_sc: int = 200
+var risk_tolerance: float = 0.5
+var impulse: float = 0.4
+var value_sensitivity: float = 0.4
+var perceived_control: float = 0.8
+var visibility_reward: float = 0.5
+var status_display_need: float = 0.4
+var support_motivation: float = 0.5
+var fatigue: float = 0.0
+var cooldown_after_spending: float = 10.0
+var cooldown_until: float = 0.0
+var trigger_threshold: float = DEFAULT_TRIGGER_THRESHOLD
+
+
+## 可用预算 = min(disposable_budget, session_budget - 已消费, monthly_spend_limit - 月消费)
+func get_available_budget() -> int:
+	return mini(disposable_budget,
+		mini(session_budget - spent_this_session,
+			monthly_spend_limit - spent_this_month))
+
+
+## 判断是否应该触发 LLM 生成消费行动。
+func should_trigger_llm(event_intensity: float, parasocial_affinity: float, loyalty: float, now_seconds: float) -> bool:
+	if cooldown_until > now_seconds:
+		return false
+	if get_available_budget() <= 0:
+		return false
+	if fatigue >= 0.9:
+		return false
+	if perceived_control < 0.2:
+		return false
+	var score := _calculate_spend_score(event_intensity, parasocial_affinity, loyalty)
+	return score >= trigger_threshold
+
+
+## 校准消费金额，确保在钱包约束范围内。
+func clamp_action_amount(action_type: String, amount_intent: int, _metadata: Dictionary) -> Dictionary:
+	var result := {"allowed": false, "amount": 0, "reason": ""}
+	if fatigue >= 0.9:
+		result.reason = "fatigue_too_high"
+		return result
+	var available := get_available_budget()
+	if available <= 0:
+		result.reason = "no_budget"
+		return result
+	var min_amount := _get_min_reasonable_amount(action_type)
+	var clamped := clampi(amount_intent, min_amount, available)
+	clamped = mini(clamped, max_single_sc)
+	if clamped < min_amount:
+		result.reason = "below_minimum"
+		return result
+	result.allowed = true
+	result.amount = clamped
+	return result
+
+
+## 记录消费并更新疲劳和冷却。
+func apply_spending(amount: int, now_seconds: float):
+	spent_this_session += amount
+	spent_this_month += amount
+	lifetime_spend += amount
+	fatigue = minf(fatigue + float(amount) / float(session_budget), 1.0)
+	cooldown_until = now_seconds + cooldown_after_spending
+
+
+## 转换为 LLM 可读的语义标签，不暴露内部数字。
+func to_llm_budget_labels() -> Dictionary:
+	return {
+		"budget_state": _budget_state_label(),
+		"fatigue_state": _fatigue_state_label(),
+		"spending_impulse": _motivation_label(impulse),
+		"support_motivation": _motivation_label(support_motivation),
+		"income_level": income_level,
+	}
+
+
+func _calculate_spend_score(event_intensity: float, parasocial_affinity: float, loyalty: float) -> float:
+	var event_affordance := event_intensity * (1.0 - value_sensitivity) * 0.25
+	var relationship_push := parasocial_affinity * 0.20
+	var social_push := impulse * 0.20 + visibility_reward * status_display_need * 0.15 + support_motivation * 0.15
+	var spend_pressure := fatigue * 0.40
+	var control_penalty := (1.0 - perceived_control) * 0.25
+	var loyalty_bonus := loyalty * 0.10
+	return event_affordance + relationship_push + social_push + loyalty_bonus - spend_pressure - control_penalty
+
+
+func _get_min_reasonable_amount(action_type: String) -> int:
+	match action_type:
+		"gift": return base_tip_unit
+		"sc": return base_tip_unit * 2
+		_: return 1
+
+
+func _budget_state_label() -> String:
+	var ratio := float(get_available_budget()) / float(maxi(session_budget, 1))
+	if ratio <= 0.0:
+		return "exhausted"
+	if ratio < 0.2:
+		return "tight"
+	if ratio < 0.6:
+		return "enough"
+	return "abundant"
+
+
+func _fatigue_state_label() -> String:
+	if fatigue >= 0.9:
+		return "exhausted"
+	if fatigue >= 0.7:
+		return "tired"
+	if fatigue >= 0.25:
+		return "normal"
+	return "fresh"
+
+
+func _motivation_label(value: float) -> String:
+	if value >= 0.7:
+		return "high"
+	if value >= 0.3:
+		return "normal"
+	return "low"
+```
+
+- [ ] **Step 1:** 创建 `FanWallet.gd`
+- [ ] **Step 2:** 验证无语法错误（MCP: run_project 或 editor 日志检查）
+- [ ] **Step 3:** Commit: `feat: add FanWallet with economic logic from RankedViewerWallet`
+
+---
+
+### Task 3: FanAction
+
+**Files:**
+- Create: `script/audience/fans/FanAction.gd`
+
+FanAction 替代 RankedViewerAction，新增 `status_change` 字段供 LLM 表达在线状态意图。
+
+```gdscript
+## FanProfile LLM 输出解析后的行动意图。
+## 新增 status_change 字段，允许 LLM 表达粉丝的在线状态变化意图。
+class_name FanAction
+extends RefCounted
+
+var valid: bool = false
+var error_message: String = ""
+var action_type: String = "none"
+var message: String = ""
+var gift_id: String = ""
+var amount_intent: int = 0
+var sc_speech_act: String = ""
+var memory_update: String = ""
+## 粉丝在线状态变化意图：stay_active / go_lurking / leave_stream
+var status_change: String = "stay_active"
+var reason: String = ""
+
+
+## 从 Function Calling 参数字典解析。
+static func from_dictionary(data: Dictionary) -> FanAction:
+	var action := FanAction.new()
+	action.action_type = str(data.get("action_type", "none"))
+	action.message = str(data.get("message", ""))
+	action.gift_id = str(data.get("gift_id", ""))
+	action.amount_intent = maxi(int(data.get("amount_intent", 0)), 0)
+	action.sc_speech_act = str(data.get("sc_speech_act", ""))
+	action.memory_update = str(data.get("memory_update", ""))
+	action.status_change = str(data.get("status_change", "stay_active"))
+	action.reason = str(data.get("reason", ""))
+	action.valid = action.action_type in ["none", "message", "gift", "sc", "follow"]
+	if not action.valid:
+		action.error_message = "未知行动类型: %s" % action.action_type
+		return action
+	if action.action_type in ["message", "gift", "sc", "follow"] and action.message.strip_edges().is_empty():
+		action.valid = false
+		action.error_message = "行动消息不能为空"
+		return action
+	if action.action_type == "gift" and action.gift_id.strip_edges().is_empty():
+		action.valid = false
+		action.error_message = "礼物行动缺少 gift_id"
+	if action.status_change not in ["stay_active", "go_lurking", "leave_stream"]:
+		action.status_change = "stay_active"
+	return action
+
+
+## 从 LLM 原始文本解析（JSON fallback）。
+static func from_json_text(raw_text: String) -> FanAction:
+	var action := FanAction.new()
+	var json_text := _extract_json(raw_text)
+	var json := JSON.new()
+	var err := json.parse(json_text)
+	if err != OK:
+		action.error_message = "输出不是 JSON 对象"
+		return action
+	var parsed: Variant = json.data
+	if typeof(parsed) != TYPE_DICTIONARY:
+		action.error_message = "输出不是 JSON 对象"
+		return action
+	return from_dictionary(parsed)
+
+
+static func _extract_json(raw_text: String) -> String:
+	var text := raw_text.strip_edges()
+	var start := text.find("{")
+	if start < 0:
+		return text
+	var depth := 0
+	for i in range(start, text.length()):
+		if text[i] == "{":
+			depth += 1
+		elif text[i] == "}":
+			depth -= 1
+			if depth == 0:
+				return text.substr(start, i - start + 1)
+	return text.substr(start)
+```
+
+- [ ] **Step 1:** 创建 `FanAction.gd`
+- [ ] **Step 2:** Commit: `feat: add FanAction with status_change field`
+
+---
+
+### Task 4: CoreFanScorer
+
+**Files:**
+- Create: `script/audience/fans/CoreFanScorer.gd`
+
+纯计算类，根据 FanProfile 字段计算 CoreFan 加权分数。无副作用，易于单独验证。
+
+```gdscript
+## CoreFan 加权评分和升降级判定。
+## 纯计算，不持有状态。由 FanProfileCharacter 调用来判定运行时身份。
+class_name CoreFanScorer
+extends RefCounted
+
+## 默认权重配置。
+var anchor_loyalty_weight: float = 0.25
+var anchor_affinity_weight: float = 0.20
+var chat_influence_weight: float = 0.15
+var wallet_strength_weight: float = 0.15
+var memory_depth_weight: float = 0.10
+var recent_activity_weight: float = 0.15
+
+## CoreFan 阈值，超过此分数即为 CoreFan。
+var core_fan_threshold: float = 0.6
+
+## 升级冷却期（秒），防止在阈值附近频繁升降级。
+var promote_cooldown_seconds: float = 60.0
+## 降级冷却期（秒）。
+var demote_cooldown_seconds: float = 120.0
+
+
+## 计算综合 CoreFan 分数。
+## [param fan] FanProfileCharacter 实例，需要提供评分所需字段。
+func calculate_score(fan: FanProfileCharacter) -> float:
+	return fan.anchor_loyalty * anchor_loyalty_weight \
+		+ fan.anchor_affinity * anchor_affinity_weight \
+		+ fan.chat_influence * chat_influence_weight \
+		+ _wallet_strength(fan.wallet) * wallet_strength_weight \
+		+ _memory_depth(fan) * memory_depth_weight \
+		+ fan.recent_activity * recent_activity_weight
+
+
+## 判定是否为 CoreFan，含冷却期检查。
+func is_core_fan(fan: FanProfileCharacter, now_seconds: float) -> bool:
+	var score := calculate_score(fan)
+	var was_core := fan.is_core_fan
+
+	if score >= core_fan_threshold:
+		if not was_core:
+			# 升级检查冷却
+			if fan.last_core_fan_change_at > 0 and (now_seconds - fan.last_core_fan_change_at) < promote_cooldown_seconds:
+				return false
+		return true
+	else:
+		if was_core:
+			# 降级检查冷却
+			if fan.last_core_fan_change_at > 0 and (now_seconds - fan.last_core_fan_change_at) < demote_cooldown_seconds:
+				return true
+		return false
+
+
+## 钱包强度：基于消费历史和预算充裕度。
+func _wallet_strength(wallet: FanWallet) -> float:
+	if wallet.session_budget <= 0:
+		return 0.0
+	var budget_ratio := float(wallet.disposable_budget) / float(wallet.session_budget)
+	var spend_ratio := clampf(float(wallet.lifetime_spend) / float(maxi(wallet.monthly_spend_limit, 1)), 0.0, 1.0)
+	return clampf(budget_ratio * 0.5 + spend_ratio * 0.5, 0.0, 1.0)
+
+
+## 记忆深度：基于记忆摘要长度和交互次数的近似。
+func _memory_depth(fan: FanProfileCharacter) -> float:
+	if fan.memory_summary.is_empty():
+		return 0.0
+	# 简化度量：记忆摘要越长，交互深度越高
+	var length_score := clampf(float(fan.memory_summary.length()) / 500.0, 0.0, 1.0)
+	return length_score
+```
+
+- [ ] **Step 1:** 创建 `CoreFanScorer.gd`
+- [ ] **Step 2:** Commit: `feat: add CoreFanScorer with weighted score and cooldown`
+
+---
+
+### Task 5: LLMBudgetConfig
+
+**Files:**
+- Create: `script/audience/resources/LLMBudgetConfig.gd`
+
+```gdscript
+## 单 tick LLM 调用预算配置。
+## 防止延迟爆炸和 token 消耗失控。
+class_name LLMBudgetConfig
+extends Resource
+
+@export_group("Per-Tick Budget")
+@export_range(1, 10, 1) var max_group_llm_per_tick: int = 2
+@export_range(1, 10, 1) var max_fan_profile_llm_per_tick: int = 3
+@export_range(0, 5, 1) var max_dynamic_gen_per_tick: int = 1
+@export_range(1, 15, 1) var max_total_llm_per_tick: int = 5
+```
+
+- [ ] **Step 1:** 创建 `LLMBudgetConfig.gd`
+- [ ] **Step 2:** Commit: `feat: add LLMBudgetConfig resource`
+
+---
+
+### Task 6: StreamLifecycleConfig
+
+**Files:**
+- Create: `script/audience/resources/StreamLifecycleConfig.gd`
+
+```gdscript
+## 直播生命周期配置，覆盖开播引导、正常运行和下播收尾。
+class_name StreamLifecycleConfig
+extends Resource
+
+@export_group("Warmup")
+@export_range(1, 30, 1) var warmup_duration_ticks: int = 5
+@export_range(1, 5, 1) var warmup_entry_rate: int = 2
+@export_range(0.0, 1.0, 0.01) var initial_atmosphere_level: float = 0.3
+
+@export_group("Teardown")
+@export_range(0.0, 1.0, 0.01) var persistence_upgrade_threshold: float = 0.4
+@export var dynamic_fan_archive_path: String = "user://fan_archive.json"
+```
+
+- [ ] **Step 1:** 创建 `StreamLifecycleConfig.gd`
+- [ ] **Step 2:** Commit: `feat: add StreamLifecycleConfig resource`
+
+---
+
+### Task 7: 更新 AudienceSessionConfigResource
+
+**Files:**
+- Modify: `script/audience/resources/AudienceSessionConfigResource.gd`
+
+在现有字段基础上新增 LLM 预算配置引用、生命周期配置引用、buffer weight 阈值和触发数量配置。
+
+需要在现有文件末尾、`create_session_stats()` 之前添加新的 export group：
+
+```gdscript
+@export_group("LLM Budget")
+## 单 tick LLM 调用预算配置。
+@export var llm_budget: LLMBudgetConfig = null
+
+@export_group("Lifecycle")
+## 直播生命周期配置。
+@export var lifecycle: StreamLifecycleConfig = null
+
+@export_group("Buffer Weight")
+## audience_buffer 加权阈值，替代原来的计数阈值。
+@export_range(1.0, 20.0, 0.5) var audience_buffer_weight_threshold: float = 5.0
+
+@export_group("Fan Trigger Count")
+@export_range(0, 10, 1) var base_fan_actions: int = 1
+@export_range(1, 100, 1) var fan_actions_viewer_unit: int = 50
+@export_range(0.0, 5.0, 0.1) var fan_actions_per_unit: float = 0.5
+@export_range(1, 20, 1) var max_fan_actions_per_window: int = 8
+@export_range(0, 5, 1) var max_paid_actions_per_window: int = 2
+```
+
+同时将 `@export var ranked_viewer_llm_window_seconds` 改为 `fan_profile_llm_window_seconds`，将 `ranked_message_triggers_anchor` 改为 `fan_message_triggers_anchor`，将 `anchor_reply_ranked_event_intensity` 改为 `anchor_reply_fan_event_intensity`。保留旧字段名作为别名或直接更名（.tres 需同步更新）。
+
+- [ ] **Step 1:** 在 AudienceSessionConfigResource.gd 添加新 export groups
+- [ ] **Step 2:** 重命名 ranked_ 前缀字段为 fan_ 前缀
+- [ ] **Step 3:** 更新 `default_session.tres` 匹配新字段名
+- [ ] **Step 4:** Commit: `feat: extend AudienceSessionConfigResource with budget, lifecycle and buffer weight`
+
+---
+
+### Task 8: 更新 AudienceGroupProfileResource
+
+**Files:**
+- Modify: `script/audience/resources/AudienceGroupProfileResource.gd`
+
+新增 spec 中定义的字段：`group_identity_prompt`、`crowd_voice_prompt`、`topic_momentum`、`fan_activation_policy`。将现有 `persona_prompt` 重命名为 `group_identity_prompt`，`preference_prompt` 重命名为 `crowd_voice_prompt`。
+
+新增字段：
+
+```gdscript
+## 群体话题动量，0.0-1.0，表示当前话题在群体中的讨论热度。
+@export_range(0.0, 1.0, 0.01) var topic_momentum: float = 0.3
+## 群体情绪基调。
+@export var mood: String = "neutral"
+## 粉丝唤醒策略：控制 Group LLM 的 fan_activation 输出倾向。
+@export var fan_activation_policy: String = "moderate"
+```
+
+- [ ] **Step 1:** 重命名 persona_prompt → group_identity_prompt，preference_prompt → crowd_voice_prompt
+- [ ] **Step 2:** 新增 topic_momentum、mood、fan_activation_policy
+- [ ] **Step 3:** 更新 dialogue.tres、gameplay.tres 中的字段名
+- [ ] **Step 4:** Commit: `feat: extend AudienceGroupProfileResource with new fields`
+
+---
+
+## Phase 2: FanProfile 角色层
+
+### Task 9: SubmitFanProfileActionTool
+
+**Files:**
+- Create: `script/audience/tools/SubmitFanProfileActionTool.gd`
+
+FanProfile 行动提交工具。替代 SubmitRankedViewerActionTool，新增 `status_change` 参数。
+
+工具定义（OpenAI Function Calling schema）：
+
+```text
+name: submit_fan_profile_action
+description: 提交粉丝的行动决策。必须在每次回复中调用此工具。
+parameters:
+  action_type: enum [none, message, gift, sc, follow] - 行动类型
+  message: string - 行动消息文本
+  gift_id: string - 礼物 ID（gift 行动必填）
+  amount_intent: integer - 消费意图金额
+  sc_speech_act: enum [expressive, assertive, directive, commissive] - SC 语气
+  memory_update: string - 记忆更新
+  status_change: enum [stay_active, go_lurking, leave_stream] - 在线状态变化意图
+  reason: string - 行动理由
+required: [action_type, message, memory_update, status_change, reason]
+```
+
+```gdscript
+class_name SubmitFanProfileActionTool
+extends LLMTool
+
+const TOOL_NAME: String = "submit_fan_profile_action"
+const STRICT_SCHEMA: bool = true
+
+var _on_action_ready: Callable = Callable()
+
+
+func _init(on_action_ready: Callable = Callable()) -> void:
+	_on_action_ready = on_action_ready
+	name = TOOL_NAME
+
+
+func execute(args: Dictionary) -> String:
+	var action := FanAction.from_dictionary(args)
+	if not action.valid:
+		return "错误：%s" % action.error_message
+	if _on_action_ready.is_valid():
+		_on_action_ready.call(action)
+	return "行动已提交"
+
+
+func _build_tool_definition() -> Dictionary:
+	return {
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {
+			"action_type": {
+				"type": "string",
+				"enum": ["none", "message", "gift", "sc", "follow"],
+				"description": "行动类型。none 表示本轮不行动。"
+			},
+			"message": {
+				"type": "string",
+				"description": "行动消息。message/follow 行动为弹幕文本，gift 为送礼附言，sc 为 SC 正文。none 时可留空。"
+			},
+			"gift_id": {
+				"type": "string",
+				"description": "礼物标识。gift 行动必填，可用值参考礼物目录。"
+			},
+			"amount_intent": {
+				"type": "integer",
+				"description": "消费意图金额。系统会根据钱包状态校准实际金额。"
+			},
+			"sc_speech_act": {
+				"type": "string",
+				"enum": ["expressive", "assertive", "directive", "commissive"],
+				"description": "SC 语气类型。"
+			},
+			"memory_update": {
+				"type": "string",
+				"description": "更新你的记忆摘要。简要记录本轮互动的关键信息。"
+			},
+			"status_change": {
+				"type": "string",
+				"enum": ["stay_active", "go_lurking", "leave_stream"],
+				"description": "你接下来的在线状态意图。stay_active 继续互动，go_lurking 暂时潜水，leave_stream 离开直播间。"
+			},
+			"reason": {
+				"type": "string",
+				"description": "你做出这个决定的内在理由。"
+			},
+		},
+		"required": ["action_type", "message", "memory_update", "status_change", "reason"],
+	}
+```
+
+- [ ] **Step 1:** 创建 `SubmitFanProfileActionTool.gd`
+- [ ] **Step 2:** Commit: `feat: add SubmitFanProfileActionTool with status_change`
+
+---
+
+### Task 10: FanProfileCharacter
+
+**Files:**
+- Create: `script/audience/fans/FanProfileCharacter.gd`
+
+FanProfileCharacter 替代 RankedViewerCharacter，扩展 BaseAICharacter。新增在线状态、CoreFan 判定、群体亲和度支持。
+
+```gdscript
+## FanProfile LLM 角色，管理单个粉丝的人设、在线状态和 CoreFan 判定。
+@tool
+class_name FanProfileCharacter
+extends BaseAICharacter
+
+signal audience_result_ready(result: AudienceEventResult)
+
+## 在线状态枚举。
+enum OnlineStatus { OFFLINE, LURKING, ACTIVE }
+
+@export var fan_id: String = ""
+@export var display_name: String = "粉丝"
+@export_multiline var persona_prompt: String = ""
+@export_multiline var speech_style: String = ""
+@export_multiline var relationship_to_anchor: String = ""
+@export var primary_group_id: String = ""
+@export var message_priority: int = 15
+
+## 在线状态
+var online_status: OnlineStatus = OnlineStatus.OFFLINE
+var entered_at: float = 0.0
+var session_watch_duration: float = 0.0
+var last_active_at: float = 0.0
+
+## 关系与影响力
+var anchor_loyalty: float = 0.3
+var anchor_affinity: float = 0.2
+var chat_influence: float = 0.3
+var recognition_need: float = 0.3
+var recent_activity: float = 0.3
+var memory_summary: String = ""
+
+## 群体亲和度
+var group_affinities: Dictionary = {}
+
+## CoreFan 运行时状态
+var is_core_fan: bool = false
+var core_fan_score: float = 0.0
+var last_core_fan_change_at: float = 0.0
+
+## 钱包
+var wallet: FanWallet = FanWallet.new()
+var core_fan_scorer: CoreFanScorer = null
+
+## 工具相关
+var _pending_tool_action: FanAction = null
+var tool_failure_count: int = 0
+var _tool_failure_backoff_until_msec: int = 0
+@export var tool_failure_backoff_seconds: float = 2.0
+
+
+## 从 FanProfileResource 初始化字段。
+func load_from_resource(resource: FanProfileResource) -> void:
+	fan_id = resource.fan_id
+	display_name = resource.display_name
+	primary_group_id = resource.primary_group_id
+	group_affinities = resource.group_affinities.duplicate()
+	persona_prompt = resource.persona_prompt
+	speech_style = resource.speech_style
+	relationship_to_anchor = resource.relationship_to_anchor
+	memory_summary = resource.memory_summary
+	anchor_loyalty = resource.anchor_loyalty
+	anchor_affinity = resource.anchor_affinity
+	chat_influence = resource.chat_influence
+	recognition_need = resource.recognition_need
+	message_priority = resource.message_priority
+	min_performance_level = resource.min_performance_level
+	wallet = resource.create_wallet()
+
+
+## 提交观众事件，触发 LLM 生成行动。
+func submit_audience_event(event: AudienceEvent, budget_labels: Dictionary, priority: int = -1) -> void:
+	if online_status == OnlineStatus.OFFLINE:
+		return
+	var now_msec := Time.get_ticks_msec()
+	if now_msec < _tool_failure_backoff_until_msec:
+		return
+	_pending_tool_action = null
+	var event_context := event.to_llm_context()
+	event_context["budget"] = budget_labels
+	event_context["online_status"] = OnlineStatus.keys()[online_status].to_lower()
+	event_context["core_fan"] = is_core_fan
+	var user_msg := JSON.stringify(event_context)
+	_register_audience_tool()
+	send_message(user_msg, "", priority)
+
+
+## LLM 完成回调。
+func _on_complete(full_text: String, finish_reason: String, usage: Dictionary) -> void:
+	super._on_complete(full_text, finish_reason, usage)
+	if _pending_tool_action == null:
+		if full_text.strip_edges() != "":
+			# JSON fallback
+			var action := FanAction.from_json_text(full_text)
+			if action.valid:
+				_pending_tool_action = action
+	if _pending_tool_action == null:
+		_record_tool_failure("LLM 未调用工具且无法解析输出")
+		return
+	var result := _action_to_result(_pending_tool_action)
+	_apply_memory_update(_pending_tool_action.memory_update)
+	_apply_status_change(_pending_tool_action.status_change)
+	audience_result_ready.emit(result)
+
+
+## 构建 system prompt。
+func _build_system_prompt() -> String:
+	var core_label := "普通粉丝"
+	if is_core_fan:
+		core_label = "核心粉丝"
+	return """你是 {name}，主播直播间的一个{core_label}。
+
+人设：{persona}
+说话风格：{speech}
+与主播的关系：{relation}
+记忆摘要：{memory}
+群体归属：{group}
+状态：{status}
+
+你正在看直播。根据直播上下文决定你的行动。必须调用 submit_fan_profile_action 工具提交行动。""".format({
+		"name": display_name,
+		"core_label": core_label,
+		"persona": persona_prompt,
+		"speech": speech_style,
+		"relation": relationship_to_anchor,
+		"memory": memory_summary,
+		"group": primary_group_id,
+		"status": OnlineStatus.keys()[online_status].to_lower(),
+	})
+
+
+func _register_audience_tool() -> void:
+	_tools.clear()
+	var tool := SubmitFanProfileActionTool.new(_on_fan_tool_action)
+	_tools.append(tool)
+
+
+func _on_fan_tool_action(action: FanAction) -> void:
+	_pending_tool_action = action
+
+
+func _action_to_result(action: FanAction) -> AudienceEventResult:
+	match action.action_type:
+		"message":
+			return AudienceEventResult.fan_profile_message(display_name, action.message, fan_id, message_priority, is_core_fan)
+		"gift":
+			return AudienceEventResult.fan_profile_gift(display_name, action.message, fan_id, action.gift_id, action.amount_intent, message_priority)
+		"sc":
+			return AudienceEventResult.fan_profile_sc(display_name, action.message, fan_id, action.amount_intent, message_priority)
+		"follow":
+			return AudienceEventResult.fan_profile_follow(display_name, action.message, fan_id, message_priority)
+		_:
+			return AudienceEventResult.fan_profile_message(display_name, action.message, fan_id, message_priority, is_core_fan)
+
+
+func _apply_memory_update(update_text: String) -> void:
+	if update_text.strip_edges().is_empty():
+		return
+	if memory_summary.is_empty():
+		memory_summary = update_text
+	else:
+		memory_summary = update_text
+
+
+func _apply_status_change(change: String) -> void:
+	match change:
+		"go_lurking":
+			if online_status == OnlineStatus.ACTIVE:
+				online_status = OnlineStatus.LURKING
+		"leave_stream":
+			online_status = OnlineStatus.OFFLINE
+
+
+func _record_tool_failure(message: String) -> void:
+	tool_failure_count += 1
+	_tool_failure_backoff_until_msec = Time.get_ticks_msec() + int(tool_failure_backoff_seconds * 1000.0)
+	push_warning("FanProfileCharacter[%s] tool failure: %s (count: %d)" % [fan_id, message, tool_failure_count])
+
+
+## 重算 CoreFan 分数。
+func update_core_fan_status(scorer: CoreFanScorer, now_seconds: float) -> void:
+	var was_core := is_core_fan
+	core_fan_score = scorer.calculate_score(self)
+	is_core_fan = scorer.is_core_fan(self, now_seconds)
+	if is_core_fan != was_core:
+		last_core_fan_change_at = now_seconds
+```
+
+- [ ] **Step 1:** 创建 `FanProfileCharacter.gd`
+- [ ] **Step 2:** Commit: `feat: add FanProfileCharacter with online status and CoreFan`
+
+---
+
+### Task 11: AudienceEventResult 新增工厂方法
+
+**Files:**
+- Modify: `script/audience/events/AudienceEventResult.gd`
+
+新增 `fan_profile_message`、`fan_profile_sc`、`fan_profile_gift`、`fan_profile_follow` 四个工厂方法。这些方法产出的 metadata 使用 `viewer_role = "fan_profile"` 和 `is_core_fan` 字段，替代旧 `ranked_viewer_*` 方法中的 `viewer_role = "ranked_viewer"`。
+
+```gdscript
+## 创建 FanProfile 普通消息结果。
+static func fan_profile_message(user: String, message: String, id: String, message_priority: int, is_core_fan: bool = false) -> AudienceEventResult:
+	var result := AudienceEventResult.new()
+	result.result_type = "fan_profile_message"
+	result.viewer_name = user
+	result.text = message
+	result.viewer_id = id
+	result.priority = message_priority
+	result.metadata = {
+		"type": "fan_profile_intent",
+		"fan_id": id,
+		"viewer_role": "fan_profile",
+		"is_core_fan": is_core_fan,
+	}
+	return result
+
+
+## 创建 FanProfile Super Chat 结果。
+static func fan_profile_sc(user: String, message: String, id: String, amount_intent: int, message_priority: int) -> AudienceEventResult:
+	var result := fan_profile_message(user, message, id, message_priority)
+	result.result_type = "sc"
+	result.amount = amount_intent
+	result.metadata["type"] = "fan_profile_intent"
+	result.metadata["action_type"] = "sc"
+	result.metadata["amount_intent"] = amount_intent
+	return result
+
+
+## 创建 FanProfile 礼物结果。
+static func fan_profile_gift(user: String, message: String, id: String, gift: String, amount_intent: int, message_priority: int) -> AudienceEventResult:
+	var result := fan_profile_message(user, message, id, message_priority)
+	result.result_type = "gift"
+	result.gift_id = gift
+	result.amount = amount_intent
+	result.metadata["type"] = "fan_profile_intent"
+	result.metadata["action_type"] = "gift"
+	result.metadata["gift_id"] = gift
+	result.metadata["amount_intent"] = amount_intent
+	return result
+
+
+## 创建 FanProfile 关注结果。
+static func fan_profile_follow(user: String, message: String, id: String, message_priority: int) -> AudienceEventResult:
+	var result := fan_profile_message(user, message, id, message_priority)
+	result.result_type = "follow"
+	result.metadata["type"] = "fan_profile_intent"
+	result.metadata["action_type"] = "follow"
+	return result
+```
+
+- [ ] **Step 1:** 在 AudienceEventResult.gd 添加四个 fan_profile 工厂方法
+- [ ] **Step 2:** Commit: `feat: add fan_profile factory methods to AudienceEventResult`
+
+---
+
+### Task 12: FanProfileManager
+
+**Files:**
+- Create: `script/audience/fans/FanProfileManager.gd`
+
+FanProfileManager 替代 RankedViewerManager。新增在线状态管理、CoreFan 评分调度、群体聚合统计。
+
+```gdscript
+## FanProfile 生命周期管理器。
+## 管理所有 FanProfileCharacter 实例，包括静态加载和动态生成。
+## 负责在线状态聚合、CoreFan 评分和候选池选择。
+class_name FanProfileManager
+extends Node
+
+signal audience_result_ready(result: AudienceEventResult)
+
+## 静态 FanProfile 资源列表，由 Inspector 配置。
+@export var fan_profiles: Array[FanProfileResource] = []
+
+## 运行时实例
+var _characters: Dictionary = {}  # fan_id -> FanProfileCharacter
+var _core_fan_scorer: CoreFanScorer = CoreFanScorer.new()
+var _dynamic_id_counter: int = 0
+
+## 在线状态聚合
+var group_online_counts: Dictionary = {}  # group_id -> int
+var group_active_counts: Dictionary = {}  # group_id -> int
+
+
+## 加载静态 FanProfile 并创建运行时角色。
+func load_profiles() -> void:
+	for profile in fan_profiles:
+		var character := FanProfileCharacter.new()
+		character.load_from_resource(profile)
+		character.core_fan_scorer = _core_fan_scorer
+		_characters[profile.fan_id] = character
+		character.audience_result_ready.connect(_on_character_result_ready)
+		add_child(character)
+	_recalculate_group_counts()
+
+
+## 提交事件到指定粉丝。
+func submit_to_fan(fan_id: String, event: AudienceEvent, budget_labels: Dictionary, priority: int = -1) -> void:
+	var character := get_character(fan_id)
+	if character == null:
+		return
+	character.submit_audience_event(event, budget_labels, priority)
+
+
+## 获取指定粉丝角色。
+func get_character(fan_id: String) -> FanProfileCharacter:
+	return _characters.get(fan_id) as FanProfileCharacter
+
+
+## 获取所有在线（非 offline）粉丝。
+func get_online_fans() -> Array[FanProfileCharacter]:
+	var result: Array[FanProfileCharacter] = []
+	for character in _characters.values():
+		if character.online_status != FanProfileCharacter.OnlineStatus.OFFLINE:
+			result.append(character)
+	return result
+
+
+## 获取所有活跃粉丝。
+func get_active_fans() -> Array[FanProfileCharacter]:
+	var result: Array[FanProfileCharacter] = []
+	for character in _characters.values():
+		if character.online_status == FanProfileCharacter.OnlineStatus.ACTIVE:
+			result.append(character)
+	return result
+
+
+## 选择 FanProfile 候选池（从 active 粉丝中选取）。
+func select_candidates(max_count: int) -> Array[FanProfileCharacter]:
+	var active := get_active_fans()
+	if active.size() <= max_count:
+		return active
+	# 按 core_fan_score 降序排列，优先高分
+	active.sort_custom(func(a, b): return a.core_fan_score > b.core_fan_score)
+	return active.slice(0, max_count)
+
+
+## 添加动态生成的 FanProfile。
+func add_dynamic_fan(resource: FanProfileResource) -> FanProfileCharacter:
+	_dynamic_id_counter += 1
+	if resource.fan_id.is_empty():
+		resource.fan_id = "dynamic_%03d" % _dynamic_id_counter
+	var character := FanProfileCharacter.new()
+	character.load_from_resource(resource)
+	character.core_fan_scorer = _core_fan_scorer
+	character.online_status = FanProfileCharacter.OnlineStatus.ACTIVE
+	character.entered_at = Time.get_ticks_msec() / 1000.0
+	character.last_active_at = character.entered_at
+	_characters[resource.fan_id] = character
+	character.audience_result_ready.connect(_on_character_result_ready)
+	add_child(character)
+	_recalculate_group_counts()
+	return character
+
+
+## 更新所有粉丝的 CoreFan 状态。
+func update_core_fan_statuses(now_seconds: float) -> void:
+	for character in _characters.values():
+		character.update_core_fan_status(_core_fan_scorer, now_seconds)
+
+
+## 重算群体在线统计。
+func _recalculate_group_counts() -> void:
+	group_online_counts.clear()
+	group_active_counts.clear()
+	for character in _characters.values():
+		if character.online_status == FanProfileCharacter.OnlineStatus.OFFLINE:
+			continue
+		var gid := character.primary_group_id
+		group_online_counts[gid] = group_online_counts.get(gid, 0) + 1
+		if character.online_status == FanProfileCharacter.OnlineStatus.ACTIVE:
+			group_active_counts[gid] = group_active_counts.get(gid, 0) + 1
+
+
+func _on_character_result_ready(result: AudienceEventResult) -> void:
+	_recalculate_group_counts()
+	audience_result_ready.emit(result)
+```
+
+- [ ] **Step 1:** 创建 `FanProfileManager.gd`
+- [ ] **Step 2:** Commit: `feat: add FanProfileManager with online aggregation and CoreFan`
+
+---
+
+## Phase 3: Group 工具增强
+
+### Task 13: 更新 SubmitAudienceGroupReactionTool
+
+**Files:**
+- Modify: `script/audience/tools/SubmitAudienceGroupReactionTool.gd`
+
+新增 `fan_activation`（粉丝唤醒意图）和 `satisfaction_delta`、`topic_shift`（群体状态增量）参数。这些字段由 Group LLM 输出，由 AudienceGroupCharacter 解析并传递给 AudienceDirector。
+
+新增的参数定义：
+
+```text
+fan_activation:
+  type: object
+  properties:
+    intent: enum [none, wake_existing, need_new_fan]
+    target_affinity: string - 目标唤醒粉丝的群体亲和倾向
+    count: integer - 建议唤醒或新增数量
+    reason: string
+  required: [intent]
+
+satisfaction_delta: enum [up, same, down]
+topic_shift: string - 群体话题方向微调
+```
+
+在 `execute()` 中，将 `fan_activation`、`satisfaction_delta`、`topic_shift` 存入 result.metadata：
+
+```gdscript
+# 在 execute() 中追加
+result.metadata["fan_activation"] = args.get("fan_activation", {"intent": "none"})
+result.metadata["satisfaction_delta"] = str(args.get("satisfaction_delta", "same"))
+result.metadata["topic_shift"] = str(args.get("topic_shift", ""))
+```
+
+更新 `_build_tool_definition()` 的 properties 字典加入新参数。
+
+- [ ] **Step 1:** 在 SubmitAudienceGroupReactionTool.gd 的 `_build_tool_definition()` 添加新参数
+- [ ] **Step 2:** 在 `execute()` 中将新参数写入 result.metadata
+- [ ] **Step 3:** Commit: `feat: add fan_activation and group_state_delta to group reaction tool`
+
+---
+
+### Task 14: 更新 AudienceGroupCharacter
+
+**Files:**
+- Modify: `script/audience/groups/AudienceGroupCharacter.gd`
+
+适配新工具输出。在 `_on_complete()` 中，将 metadata 里的 `fan_activation` 传递给 result。system prompt 更新，提示 LLM 使用新的 `fan_activation` 和 `satisfaction_delta` 参数。
+
+关键变更：
+
+1. `_build_system_prompt()` 中增加 fan_activation_policy 提示
+2. `_on_complete()` 中从 tool result metadata 提取 fan_activation 并附加到最终 emit 的 result 中
+3. 新增 `group_id` getter 供 AudienceGroupManager 聚合使用
+
+- [ ] **Step 1:** 更新 `_build_system_prompt()` 包含 fan_activation_policy
+- [ ] **Step 2:** 更新 `_on_complete()` 透传 fan_activation metadata
+- [ ] **Step 3:** Commit: `feat: update AudienceGroupCharacter for fan_activation output`
+
+---
+
+### Task 15: 更新 AudienceGroupManager
+
+**Files:**
+- Modify: `script/audience/groups/AudienceGroupManager.gd`
+
+新增 `get_group_online_count()` 和 `get_group_active_count()` 方法，接受 FanProfileManager 的聚合数据作为参数。这些方法用于周期调度路径中选择受影响的群体。
+
+```gdscript
+## 获取指定群体的在线粉丝数量。
+func get_group_online_count(group_id: String, fan_manager: FanProfileManager) -> int:
+	return fan_manager.group_online_counts.get(group_id, 0)
+
+## 获取指定群体的活跃粉丝数量。
+func get_group_active_count(group_id: String, fan_manager: FanProfileManager) -> int:
+	return fan_manager.group_active_counts.get(group_id, 0)
+
+## 获取有在线粉丝的群体 ID 列表。
+func get_groups_with_online_fans(fan_manager: FanProfileManager) -> Array[String]:
+	var result: Array[String] = []
+	for group_id in profiles.keys():
+		if fan_manager.group_online_counts.get(group_id, 0) > 0:
+			result.append(group_id)
+	return result
+```
+
+- [ ] **Step 1:** 在 AudienceGroupManager.gd 添加三个聚合方法
+- [ ] **Step 2:** Commit: `feat: add group online aggregation methods to AudienceGroupManager`
+
+---
+
+## Phase 4: 生命周期与动态生成
+
+### Task 16: GenerateFanProfileTool
+
+**Files:**
+- Create: `script/audience/tools/GenerateFanProfileTool.gd`
+
+动态 FanProfile 生成工具。由 DynamicFanGenerator 使用，LLM 通过此工具输出生成粉丝的字段。
+
+```gdscript
+class_name GenerateFanProfileTool
+extends LLMTool
+
+const TOOL_NAME: String = "generate_fan_profile"
+const STRICT_SCHEMA: bool = true
+
+var _on_profile_ready: Callable = Callable()
+
+
+func _init(on_profile_ready: Callable = Callable()) -> void:
+	_on_profile_ready = on_profile_ready
+	name = TOOL_NAME
+
+
+func execute(args: Dictionary) -> String:
+	var display_name := str(args.get("display_name", ""))
+	var persona := str(args.get("persona", ""))
+	var speech_style := str(args.get("speech_style", ""))
+	var primary_group_id := str(args.get("primary_group_id", ""))
+	var group_affinities: Dictionary = {}
+	var raw_affinities = args.get("group_affinities", {})
+	if raw_affinities is Dictionary:
+		for key in raw_affinities:
+			group_affinities[str(key)] = clampf(float(raw_affinities[key]), 0.0, 1.0)
+	var relationship := str(args.get("relationship_to_anchor", ""))
+	var reason := str(args.get("reason", ""))
+
+	if display_name.is_empty() or persona.is_empty() or primary_group_id.is_empty():
+		return "错误：display_name、persona 和 primary_group_id 不能为空"
+
+	var result := {
+		"display_name": display_name,
+		"persona": persona,
+		"speech_style": speech_style,
+		"primary_group_id": primary_group_id,
+		"group_affinities": group_affinities,
+		"relationship_to_anchor": relationship,
+		"reason": reason,
+	}
+	if _on_profile_ready.is_valid():
+		_on_profile_ready.call(result)
+	return "粉丝档案已生成"
+
+
+func _build_tool_definition() -> Dictionary:
+	return {
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {
+			"display_name": {
+				"type": "string",
+				"description": "粉丝的显示昵称，2-8 个字符，要像一个真实直播观众。"
+			},
+			"persona": {
+				"type": "string",
+				"description": "粉丝的人格描述，包括性格特点、看直播的习惯和动机。"
+			},
+			"speech_style": {
+				"type": "string",
+				"description": "说话风格描述，包括常用语气、句式和口头禅。"
+			},
+			"primary_group_id": {
+				"type": "string",
+				"description": "主要所属群体 ID，如 girlfriend_fans、cp_fans、gameplay_fans、dialogue_fans、meme_fans、data_support_fans、critical_fans。"
+			},
+			"group_affinities": {
+				"type": "object",
+				"additionalProperties": {"type": "number"},
+				"description": "群体亲和度映射，键为 group_id，值为 0.0-1.0 的权重。主群体应最高。"
+			},
+			"relationship_to_anchor": {
+				"type": "string",
+				"description": "与主播的初始关系描述，通常较低。"
+			},
+			"reason": {
+				"type": "string",
+				"description": "为什么生成这个粉丝，以及她/他应该带来什么直播间效果。"
+			},
+		},
+		"required": ["display_name", "persona", "speech_style", "primary_group_id", "group_affinities", "reason"],
+	}
+```
+
+- [ ] **Step 1:** 创建 `GenerateFanProfileTool.gd`
+- [ ] **Step 2:** Commit: `feat: add GenerateFanProfileTool for dynamic fan generation`
+
+---
+
+### Task 17: DynamicFanGenerator
+
+**Files:**
+- Create: `script/audience/fans/DynamicFanGenerator.gd`
+
+DynamicFanGenerator 使用 LLM 生成新 FanProfile。它创建一个临时 LLM 请求，使用 GenerateFanProfileTool 获取结构化输出，然后由系统补全 fan_id、wallet 和初始关系值。
+
+```gdscript
+## LLM 驱动的动态 FanProfile 生成器。
+## 由 FanProfileManager 在候选池不足时调用。
+## 系统补全 fan_id、wallet 和初始关系值，LLM 只生成人设相关字段。
+class_name DynamicFanGenerator
+extends RefCounted
+
+var _pending_profile: Dictionary = {}
+var _llm: Node = null  # LLMConnect autoload
+var _completed: bool = false
+
+
+func _init(llm_connect: Node) -> void:
+	_llm = llm_connect
+
+
+## 请求生成一个新的 FanProfile。
+## [param group_context] 触发生成的群体上下文（group_id、已有粉丝数等）。
+## [param livestream_context] 当前直播间状态摘要。
+## 返回生成完成的 FanProfileResource，或 null 表示失败。
+func request_generation(group_context: Dictionary, livestream_context: String) -> FanProfileResource:
+	_pending_profile = {}
+	_completed = false
+
+	var tool := GenerateFanProfileTool.new(_on_profile_generated)
+	var system_prompt := _build_generation_prompt(group_context, livestream_context)
+
+	# 使用 LLMConnect 发送请求（需注册工具）
+	# 这里需要通过 BaseAICharacter 或直接调用 LLMConnect
+	# 实际实现中，可以创建一个临时 BaseAICharacter 或直接构建请求
+	# 具体取决于 LLMConnect 的接口
+	# ...
+
+	if _pending_profile.is_empty():
+		return null
+
+	var resource := FanProfileResource.new()
+	resource.display_name = _pending_profile.get("display_name", "")
+	resource.persona_prompt = _pending_profile.get("persona", "")
+	resource.speech_style = _pending_profile.get("speech_style", "")
+	resource.primary_group_id = _pending_profile.get("primary_group_id", "")
+	resource.group_affinities = _pending_profile.get("group_affinities", {})
+	resource.relationship_to_anchor = _pending_profile.get("relationship_to_anchor", "")
+	resource.profile_persistence = FanProfileResource.Persistence.SESSION_ONLY
+	resource.anchor_loyalty = 0.2
+	resource.anchor_affinity = 0.1
+	# 钱包使用群体平均或默认值
+	_set_default_wallet(resource)
+	return resource
+
+
+func _build_generation_prompt(group_context: Dictionary, livestream_context: String) -> String:
+	return """你是一个直播间观众生成器。根据当前直播状态和群体信息，生成一个新的观众粉丝档案。
+
+当前直播状态：{context}
+群体信息：{group}
+
+要求：
+- 生成一个真实感强的粉丝
+- 性格和说话风格要符合主要所属群体的特征
+- 群体亲和度要合理（主群体最高）
+- 初始关系通常较低
+
+必须调用 generate_fan_profile 工具提交结果。""".format({
+		"context": livestream_context,
+		"group": JSON.stringify(group_context),
+	})
+
+
+func _on_profile_generated(profile_data: Dictionary) -> void:
+	_pending_profile = profile_data
+	_completed = true
+
+
+func _set_default_wallet(resource: FanProfileResource) -> void:
+	resource.income_level = "normal"
+	resource.disposable_budget = randi_range(100, 500)
+	resource.session_budget = resource.disposable_budget
+	resource.monthly_spend_limit = resource.disposable_budget * 3
+	resource.base_tip_unit = 10
+	resource.preferred_gift_ids = ["heart", "star"]
+	resource.max_single_sc = 100
+```
+
+**注意：** DynamicFanGenerator 的 LLM 调用需要与现有 `LLMConnect` / `BaseAICharacter` 集成。具体实现有两种方案：
+
+- **方案 A**：创建临时 `BaseAICharacter` 子节点，注册 `GenerateFanProfileTool`，发送消息后回收。这是最符合现有架构的做法。
+- **方案 B**：直接调用 `LLMConnect.start_chat()` 构建 HTTP 请求，手动处理工具调用回调。更灵活但需要重复实现工具调用逻辑。
+
+**推荐方案 A**，因为它复用了 BaseAICharacter 的工具调用、错误处理和历史管理。
+
+- [ ] **Step 1:** 创建 `DynamicFanGenerator.gd`
+- [ ] **Step 2:** 实现方案 A 的 LLM 集成（临时 BaseAICharacter）
+- [ ] **Step 3:** Commit: `feat: add DynamicFanGenerator with LLM-driven fan creation`
+
+---
+
+## Phase 5: 编排重写
+
+### Task 18: AudienceDirector 重写
+
+**Files:**
+- Modify: `script/audience/AudienceDirector.gd`
+
+这是最大的改动。AudienceDirector 从单管线改为三路径编排，集成 LLM 预算、生命周期和在线状态管理。
+
+关键变更清单：
+
+1. **替换 RankedViewerManager 为 FanProfileManager**
+   - `group_manager` 保留
+   - `ranked_viewer_manager` → `fan_profile_manager: FanProfileManager`
+   - 更新 `_ready()` 中的初始化
+
+2. **新增生命周期状态机**
+   ```gdscript
+   enum LifecyclePhase { WARMUP, RUNNING, TEARDOWN }
+   var _lifecycle_phase: LifecyclePhase = LifecyclePhase.WARMUP
+   var _warmup_tick_count: int = 0
+   ```
+
+3. **新增 LLM 调用预算追踪**
+   ```gdscript
+   var _llm_calls_this_tick: int = 0
+   var _group_calls_this_tick: int = 0
+   var _fan_calls_this_tick: int = 0
+   var _dynamic_gen_this_tick: int = 0
+   ```
+
+4. **拆分 `_on_tick()` 为三条路径**
+   - `_on_tick()` 根据生命周期阶段分发：
+     - WARMUP → `_tick_warmup()`
+     - RUNNING → `_tick_running()`
+     - TEARDOWN → 不触发 tick
+   - `_tick_running()` 实现周期调度路径：
+     1. 重置 tick 预算
+     2. 更新在线状态（进退场）
+     3. 选择受影响群体（只看有在线观众的）
+     4. 触发 Group LLM（受预算限制）
+     5. CrowdVoice 立即发布
+     6. 选择 FanProfile 候选（受预算限制）
+     7. 候选不足时触发动态生成
+     8. 触发 FanProfile LLM
+     9. 发布结果
+
+5. **事件驱动路径**
+   - 新增 `handle_external_event()` 方法
+   - 跳过 Group LLM，直接触发目标 FanProfile 或进入主播队列
+   - 不受 tick 预算限制
+
+6. **回流路径更新**
+   - `receive_anchor_reply()` 更新 FanProfile 而非 RankedViewer
+   - 更新 CoreFan 分数
+   - 更新 Group 的 topic_momentum、satisfaction
+
+7. **CrowdVoice 立即发布**
+   - Group LLM 完成后，CrowdVoice 部分直接发布
+   - fan_activation 部分进入候选选择逻辑
+   - group_state_delta 直接应用到 Group 状态
+
+8. **buffer weight 集成**
+   - `publish_result()` 中根据 `is_core_fan` 计算 buffer weight
+   - 传递给 AnchorRuntime 的 `buffer_audience_event()`
+
+- [ ] **Step 1:** 替换 ranked_viewer_manager 为 fan_profile_manager
+- [ ] **Step 2:** 新增生命周期状态机和 warmup 逻辑
+- [ ] **Step 3:** 新增 LLM 预算追踪字段和重置逻辑
+- [ ] **Step 4:** 重写 `_on_tick()` 为生命周期分发
+- [ ] **Step 5:** 实现 `_tick_running()` 周期调度路径
+- [ ] **Step 6:** 实现 `handle_external_event()` 事件驱动路径
+- [ ] **Step 7:** 重写 `receive_anchor_reply()` 回流路径
+- [ ] **Step 8:** CrowdVoice 立即发布逻辑
+- [ ] **Step 9:** 更新 `publish_result()` 的 metadata 构建
+- [ ] **Step 10:** 更新 `_build_publish_metadata()` 使用 fan_profile 语义
+- [ ] **Step 11:** Commit: `feat: rewrite AudienceDirector with three-path orchestration`
+
+---
+
+### Task 19: AnchorRuntime buffer weight
+
+**Files:**
+- Modify: `script/livestream/AnchorRuntime.gd`
+
+将 `audience_buffer` 从简单计数升级为加权累加。
+
+当前逻辑（需替换）：
+```gdscript
+# buffer_audience_event() 中
+_audience_buffer.append(...)
+if _audience_buffer.size() >= audience_response_threshold:
+    # 触发回应轮
+```
+
+新逻辑：
+```gdscript
+# 新增加权阈值追踪
+var _audience_buffer_weight: float = 0.0
+
+# buffer_audience_event() 中
+var weight := _calculate_buffer_weight(metadata)
+_audience_buffer_weight += weight
+_audience_weighted_buffer.append({"user": user, "text": text, "metadata": metadata, "weight": weight})
+if _audience_buffer_weight >= audience_buffer_weight_threshold:
+    # 触发回应轮
+
+# 权重计算
+func _calculate_buffer_weight(metadata: Dictionary) -> float:
+	var type = metadata.get("type", "")
+	var is_core = metadata.get("is_core_fan", false)
+	if type == "fan_profile_intent":
+		if is_core:
+			return 2.0
+		return 1.0
+	if type == "normal":
+		return 0.0  # CrowdVoice 不贡献 buffer weight
+	return 1.0
+```
+
+同时更新 `_consume_buffer_snapshot()` 清零 weight。
+
+- [ ] **Step 1:** 新增 `_audience_buffer_weight` 和 `_calculate_buffer_weight()`
+- [ ] **Step 2:** 更新 `buffer_audience_event()` 使用加权累加
+- [ ] **Step 3:** 更新阈值判定从计数改为加权
+- [ ] **Step 4:** 更新 `_consume_buffer_snapshot()` 清零 weight
+- [ ] **Step 5:** Commit: `feat: upgrade AnchorRuntime audience buffer to weighted threshold`
+
+---
+
+### Task 20: LiveStream.gd 适配
+
+**Files:**
+- Modify: `script/livestream/LiveStream.gd`
+
+适配新 metadata 格式。主要变更：
+
+1. `_on_audience_event_received()` 中 `type == "fan_profile_intent"` 的处理逻辑（替代 `ranked_viewer_intent`）
+2. 使用 `metadata.is_core_fan` 控制 UI 显示样式（核心粉丝弹幕可以用不同颜色）
+3. 保留 `metadata.atmosphere` 的 atmosphere 逻辑不变
+
+- [ ] **Step 1:** 在 `_on_audience_event_received()` 添加 `fan_profile_intent` 分支
+- [ ] **Step 2:** 适配 CoreFan 弹幕样式
+- [ ] **Step 3:** Commit: `feat: adapt LiveStream for fan_profile metadata format`
+
+---
+
+## Phase 6: 场景与资源集成
+
+### Task 21: 场景节点更新
+
+**Files:**
+- Modify: `scene/LiveStream.tscn`
+
+使用 Godot MCP Native 更新场景节点。变更：
+
+1. 榜上观众管理器节点重命名为粉丝管理器
+2. 脚本从 `RankedViewerManager` 改为 `FanProfileManager`
+3. 资源从 `ranked_viewer_profiles` 改为 `fan_profiles`
+4. 观众群体管理器的 group_profiles 更新为 7 个群体（移除 appearance.tres，新增 5 个）
+5. AudienceDirector 的 session_config 保持，后续更新 default_session.tres 即可
+
+目标节点结构：
+
+```text
+观众事件 (Node) [AudienceEventHub]
+└── 观众调度器 (Node) [AudienceDirector]
+    ├── 观众群体管理器 (Node) [AudienceGroupManager]
+    │   - group_profiles: [girlfriend_fans.tres, cp_fans.tres, gameplay.tres,
+    │       dialogue.tres, meme_fans.tres, data_support_fans.tres, critical_fans.tres]
+    └── 粉丝管理器 (Node) [FanProfileManager]
+        - fan_profiles: [fan_001.tres]
+```
+
+- [ ] **Step 1:** MCP: rename 榜上观众管理器 → 粉丝管理器
+- [ ] **Step 2:** MCP: update 粉丝管理器 script to FanProfileManager
+- [ ] **Step 3:** MCP: update 粉丝管理器 fan_profiles resource array
+- [ ] **Step 4:** MCP: update 观众群体管理器 group_profiles
+- [ ] **Step 5:** MCP: save scene
+- [ ] **Step 6:** Commit: `feat: update LiveStream.tscn node structure for FanProfile`
+
+---
+
+### Task 22: 新建群体 .tres 资源
+
+**Files:**
+- Create: `resources/audience/groups/girlfriend_fans.tres`
+- Create: `resources/audience/groups/cp_fans.tres`
+- Create: `resources/audience/groups/meme_fans.tres`
+- Create: `resources/audience/groups/data_support_fans.tres`
+- Create: `resources/audience/groups/critical_fans.tres`
+- Modify: `resources/audience/groups/dialogue.tres`（字段重命名）
+- Modify: `resources/audience/groups/gameplay.tres`（字段重命名）
+- Delete: `resources/audience/groups/appearance.tres`
+
+每个新 .tres 需要根据 spec 中的群体定义填写 group_identity_prompt、crowd_voice_prompt、trigger_keywords 等字段。使用 Godot MCP Native 创建资源或手动编写 .tres 文本。
+
+**girlfriend_fans.tres 参考结构：**
+```ini
+[gd_resource load_steps=2 format=3]
+[ext_resource path="res://script/audience/resources/AudienceGroupProfileResource.gd" type="Script" id="1"]
+[resource]
+script = ExtResource("1")
+group_id = "girlfriend_fans"
+display_name = "女友粉"
+group_identity_prompt = "你是一群女友粉的集体意识。你们重视与主播的陪伴感和独占感..."
+crowd_voice_prompt = "刷'好甜'、'今天是你的'、'不许看别人'等占有力强的短句..."
+mood = "excited"
+activity = 0.6
+satisfaction = 0.5
+spending_power = 0.5
+group_size = 400
+topic_momentum = 0.4
+fan_activation_policy = "aggressive"
+```
+
+- [ ] **Step 1:** 创建 5 个新群体 .tres 文件
+- [ ] **Step 2:** 更新 dialogue.tres 和 gameplay.tres 的字段名
+- [ ] **Step 3:** 删除 appearance.tres
+- [ ] **Step 4:** Commit: `feat: create new group profiles and remove appearance_fans`
+
+---
+
+### Task 23: 迁移 fan_001.tres
+
+**Files:**
+- Create: `resources/audience/fans/fan_001.tres`
+- Delete: `resources/audience/ranked_viewers/fan_001.tres`
+
+将 fan_001.tres 从 RankedViewerProfileResource 格式转换为 FanProfileResource 格式。字段映射：
+
+```text
+viewer_id → fan_id
+persona_prompt → persona_prompt (保留)
+speech_style → speech_style (保留)
+relationship_to_anchor → relationship_to_anchor (保留)
+新增: primary_group_id = "dialogue_fans"
+新增: group_affinities = {"dialogue_fans": 0.8, "meme_fans": 0.3}
+新增: anchor_loyalty = 0.6
+新增: anchor_affinity = 0.4
+新增: chat_influence = 0.5
+新增: recognition_need = 0.3
+新增: profile_persistence = PERSISTENT
+Wallet 字段不变（income_level, disposable_budget 等）
+```
+
+- [ ] **Step 1:** 创建 `resources/audience/fans/fan_001.tres`
+- [ ] **Step 2:** 删除 `resources/audience/ranked_viewers/fan_001.tres`
+- [ ] **Step 3:** Commit: `feat: migrate fan_001.tres to FanProfileResource format`
+
+---
+
+### Task 24: 清理废弃文件
+
+**Files:**
+- Delete: `script/audience/ranked_viewers/RankedViewerManager.gd`
+- Delete: `script/audience/ranked_viewers/RankedViewerCharacter.gd`
+- Delete: `script/audience/ranked_viewers/RankedViewerWallet.gd`
+- Delete: `script/audience/ranked_viewers/RankedViewerAction.gd`
+- Delete: `script/audience/tools/SubmitRankedViewerActionTool.gd`
+- Delete: `script/audience/resources/RankedViewerProfileResource.gd`
+
+确认场景和所有引用已切换到新类后再执行删除。使用全局搜索确认无残留引用。
+
+- [ ] **Step 1:** 全局搜索 `RankedViewer` 确认无残留引用
+- [ ] **Step 2:** 删除 6 个废弃文件
+- [ ] **Step 3:** MCP: run_project 验证无加载错误
+- [ ] **Step 4:** Commit: `chore: remove deprecated RankedViewer classes`
+
+---
+
+## Task 依赖关系
+
+```text
+Phase 1 (Task 1-8) → 无内部依赖，可并行
+Phase 2 (Task 9-12) → 依赖 Phase 1
+Phase 3 (Task 13-15) → 依赖 Phase 1
+Phase 4 (Task 16-17) → 依赖 Task 9 (GenerateFanProfileTool)
+Phase 5 (Task 18-20) → 依赖 Phase 2, 3, 4
+Phase 6 (Task 21-24) → 依赖 Phase 5
+```
+
+Phase 2 和 Phase 3 可以并行执行。Phase 4 依赖 Phase 2 的工具定义。
+
+---
+
+## Spec 覆盖检查
+
+| Spec 章节 | 覆盖任务 |
+|----------|---------|
+| AudienceGroupProfile | Task 8, 22 |
+| CrowdVoice | Task 13, 14, 18 |
+| 观众在线与进退场 | Task 10, 12, 18 |
+| FanProfile | Task 1, 10, 12 |
+| FanProfile 来源（静态/动态） | Task 1, 12, 16, 17 |
+| FanWallet | Task 2 |
+| CoreFan 判定 | Task 4, 10, 12 |
+| 直播生命周期 | Task 6, 18 |
+| LLM 编排流程（三路径） | Task 18 |
+| LLM 调用预算 | Task 5, 18 |
+| 触发数量配置 | Task 7, 18 |
+| 主播回应接入 | Task 19, 20 |
+| 回流更新 | Task 18 |
+| 迁移关系 | Task 21, 23, 24 |
