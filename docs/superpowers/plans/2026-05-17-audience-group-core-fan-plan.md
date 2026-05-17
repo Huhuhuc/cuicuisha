@@ -36,7 +36,7 @@
 |------|------|
 | `script/audience/tools/SubmitAudienceGroupReactionTool.gd` | 新增 fan_activation、satisfaction_delta、topic_shift 参数 |
 | `script/audience/groups/AudienceGroupCharacter.gd` | 解析新工具输出字段 |
-| `script/audience/groups/AudienceGroupManager.gd` | 新增 group_online_count / group_active_count 聚合 |
+| `script/audience/groups/AudienceGroupManager.gd` | 新增 @export_tool_button 创建按钮、group_online_count / group_active_count 聚合 |
 | `script/audience/resources/AudienceGroupProfileResource.gd` | 新增 group_identity_prompt、crowd_voice_prompt、topic_momentum、fan_activation_policy |
 | `script/audience/resources/AudienceSessionConfigResource.gd` | 新增 lifecycle config、LLM budget config、buffer weight config |
 | `script/audience/AudienceDirector.gd` | 三路径编排、LLM 预算、生命周期、加权 buffer |
@@ -81,61 +81,107 @@ FanProfileResource 替代 RankedViewerProfileResource，新增在线状态、群
 
 ```gdscript
 ## 粉丝档案资源，定义单个粉丝的人设、关系、群体亲和度和消费钱包参数。
-## 由 FanProfileManager 在运行时加载，驱动粉丝的弹幕生成、消费行为和 CoreFan 判定。
+## 由 FanProfileManager 在运行时通过目录扫描加载，驱动粉丝的弹幕生成、消费行为和 CoreFan 判定。
 class_name FanProfileResource
 extends Resource
 
+## 持久化模式。静态粉丝默认 persistent，动态粉丝默认 session_only。
 enum Persistence { SESSION_ONLY, PERSISTENT }
 
-## 粉丝唯一标识。
+@export_group("Identity")
+## 粉丝唯一标识，用于运行时查找和管理。静态粉丝在 .tres 中手写，动态粉丝由系统自动分配。
 @export var fan_id: String = ""
-## UI 显示名称。
+## 粉丝在 UI 上显示的名称，弹幕和 SC 面板中使用。
 @export var display_name: String = ""
-## 主要所属群体 ID。
-@export var primary_group_id: String = ""
-## 群体亲和度权重映射，如 {"girlfriend_fans": 0.8, "dialogue_fans": 0.5}。
-@export var group_affinities: Dictionary = {}
-## 人设描述，用于 LLM 上下文。
-@export_multiline var persona_prompt: String = ""
-## 说话风格描述。
-@export_multiline var speech_style: String = ""
-## 与主播的关系描述。
-@export_multiline var relationship_to_anchor: String = ""
-## 记忆摘要，由系统动态维护。
-@export_multiline var memory_summary: String = ""
-## 主播忠诚度，0.0-1.0，影响 CoreFan 评分和进退场概率。
-@export_range(0.0, 1.0, 0.01) var anchor_loyalty: float = 0.3
-## 主播亲密度，0.0-1.0。
-@export_range(0.0, 1.0, 0.01) var anchor_affinity: float = 0.2
-## 弹幕影响力，0.0-1.0，高影响粉丝更容易被其他观众跟风。
-@export_range(0.0, 1.0, 0.01) var chat_influence: float = 0.3
-## 被认可需求，0.0-1.0，高需求粉丝更渴望主播回应。
-@export_range(0.0, 1.0, 0.01) var recognition_need: float = 0.3
-## 消息队列优先级，0-100，越高越优先。
-@export_range(0, 100, 1) var message_priority: int = 15
-## 最低演出等级，1-5，对应 config/model_setting.cfg 的 performance_level。
-@export_range(1, 5, 1) var min_performance_level: int = 4
-## 持久化模式。静态粉丝默认 persistent，动态粉丝默认 session_only。
+## 持久化模式。决定直播结束后是否保留粉丝状态。
+## 静态粉丝默认 [code]PERSISTENT[/code]，动态粉丝默认 [code]SESSION_ONLY[/code]。
 @export var profile_persistence: Persistence = Persistence.PERSISTENT
+## 主要所属群体 ID，如 [code]"dialogue_fans"[/code]、[code]"girlfriend_fans"[/code]。
+## 用于 Group LLM 上下文构建和 CoreFan 聚合统计。
+@export var primary_group_id: String = ""
+
+@export_group("Persona")
+## 粉丝人设描述，用于 LLM 上下文生成。描述粉丝的性格、看直播的习惯和动机。
+@export_multiline var persona_prompt: String = ""
+## 粉丝说话风格描述，影响弹幕语气、句式和口头禅。
+@export_multiline var speech_style: String = ""
+## 粉丝与主播的关系描述，用于 LLM 上下文生成。描述亲密度、互动历史和关系定位。
+@export_multiline var relationship_to_anchor: String = ""
+## 粉丝记忆摘要，由系统动态维护。记录跨场次的关键互动信息。
+@export_multiline var memory_summary: String = ""
+## 群体亲和度权重映射，键为 [code]group_id[/code]，值为 [code]0.0-1.0[/code] 的贴合权重。
+## 例如 [code]{"girlfriend_fans": 0.8, "dialogue_fans": 0.5, "data_support_fans": 0.2}[/code]。
+## 主群体权重应最高，影响粉丝被唤醒的概率和 LLM 上下文中的群体倾向。
+@export var group_affinities: Dictionary = {}
+
+@export_group("Relationship")
+## 主播忠诚度，范围 0.0-1.0。
+## 影响进退场概率（高忠诚更早进场、更晚退场）和 CoreFan 评分权重 [code]0.25[/code]。
+@export_range(0.0, 1.0, 0.01) var anchor_loyalty: float = 0.3
+## 主播亲密度，范围 0.0-1.0。
+## 被 PM 点名或正面回应时上升，影响 CoreFan 评分权重 [code]0.20[/code]。
+@export_range(0.0, 1.0, 0.01) var anchor_affinity: float = 0.2
+## 弹幕影响力，范围 0.0-1.0。高影响粉丝的弹幕更容易被其他观众跟风。
+## 影响 CoreFan 评分权重 [code]0.15[/code]。
+@export_range(0.0, 1.0, 0.01) var chat_influence: float = 0.3
+## 被认可需求，范围 0.0-1.0。高需求粉丝更渴望主播回应，未回应时满意度下降更快。
+@export_range(0.0, 1.0, 0.01) var recognition_need: float = 0.3
+## 最近活跃度评分，范围 0.0-1.0。由回流更新动态维护，[code]offline[/code] 时衰减更快。
+## 影响 CoreFan 评分权重 [code]0.15[/code] 和候选池排序。
+@export_range(0.0, 1.0, 0.01) var recent_activity: float = 0.3
+
+@export_group("Priority")
+## 消息队列优先级，范围 0-100，越高越优先。
+## AnchorRuntime 按降序处理，粉丝默认 [code]15[/code]，高于群体 [code]5[/code] 但低于玩家 [code]30[/code]。
+@export_range(0, 100, 1) var message_priority: int = 15
+## 触发该粉丝所需的最低演出等级，范围 1-5。
+## 对应 [code]config/model_setting.cfg[/code] 中模型的 [code]performance_level[/code]，默认 [code]4[/code]（需要较高性能模型）。
+@export_range(1, 5, 1) var min_performance_level: int = 4
 
 @export_group("Wallet")
+## 收入等级标签，如 [code]"low" / "normal" / "high" / "comfortable"[/code]，用于生成 LLM 语义标签。
 @export var income_level: String = "normal"
+## 单次可用消费预算（虚拟币），范围 >= 0。
+## 可用预算 = [code]min(disposable_budget, session_budget - 已消费, monthly_spend_limit - 月消费)[/code]。
 @export var disposable_budget: int = 300
+## 单场直播消费预算（虚拟币），范围 >= 0。
+## 单场直播累计消费上限，消费压力 = [code]已消费 / session_budget[/code]。
 @export var session_budget: int = 300
+## 月度消费上限（虚拟币），范围 >= 0。跨场次累计月度消费上限。
 @export var monthly_spend_limit: int = 1000
+## 基础打赏单位（虚拟币），范围 >= 0。
+## 预算紧张判定阈值为 [code]base_tip_unit × 2[/code]，预算充裕阈值为 [code]session_budget × 0.5[/code]。
 @export var base_tip_unit: int = 10
+## 偏好礼物 ID 列表，影响礼物选择概率。
 @export var preferred_gift_ids: Array[String] = ["heart", "star"]
+## 单次 Super Chat 最大金额（虚拟币），范围 >= 0。
 @export var max_single_sc: int = 200
+## 风险承受度，范围 0.0-1.0，越高越倾向于高消费。
+## 参与消费评分公式中的情绪推力计算。
 @export_range(0.0, 1.0, 0.01) var risk_tolerance: float = 0.5
+## 冲动消费倾向，范围 0.0-1.0，越高越容易冲动打赏。
+## 消费评分公式中 impulse 直接乘以 [code]0.20[/code] 加入情绪推力。
 @export_range(0.0, 1.0, 0.01) var spending_impulse: float = 0.4
+## 价值敏感度，范围 0.0-1.0，越高越在意性价比。
+## 事件承受力 = [code]event_intensity × (1.0 - value_sensitivity)[/code]，越敏感越不容易因事件冲动消费。
 @export_range(0.0, 1.0, 0.01) var value_sensitivity: float = 0.4
+## 感知控制力，范围 0.0-1.0，越高越理性消费。
+## 控制惩罚 = [code](1.0 - perceived_control) × 0.25[/code]，控制力越强消费抑制越大。
 @export_range(0.0, 1.0, 0.01) var perceived_control: float = 0.8
+## 消费疲劳度，范围 0.0-1.0，越高越倾向于暂停消费。
+## 累积公式 [code]fatigue += amount / session_budget[/code]。
+## [code]>= 0.9[/code] 阻断消费、[code]>= 0.7[/code] 疲劳、[code]<= 0.25[/code] 精力充沛。
 @export_range(0.0, 1.0, 0.01) var spending_fatigue: float = 0.0
+## 消费后冷却时间（秒），期间不会再次触发消费。
+## 冷却公式 [code]cooldown_until = 当前时间 + cooldown_after_spending[/code]。
 @export var cooldown_after_spending: float = 10.0
+## 触发消费决策的阈值分数，范围 0.0-1.0。
+## 消费评分需超过此阈值才触发消费，默认 [code]0.45[/code]。
 @export_range(0.0, 1.0, 0.01) var trigger_threshold: float = 0.45
 
 
 ## 根据 .tres 中的钱包参数创建 FanWallet 运行时实例。
+## 返回初始化后的钱包对象，字段值从本资源复制。
 func create_wallet() -> FanWallet:
 	var wallet := FanWallet.new()
 	wallet.income_level = income_level
@@ -494,14 +540,22 @@ func _memory_depth(fan: FanProfileCharacter) -> float:
 
 ```gdscript
 ## 单 tick LLM 调用预算配置。
-## 防止延迟爆炸和 token 消耗失控。
+## 防止延迟爆炸和 token 消耗失控。实际并发仍受 LLMConnect 的 max_concurrent 控制。
 class_name LLMBudgetConfig
 extends Resource
 
 @export_group("Per-Tick Budget")
+## 单个 tick 最多触发的 Group LLM 调用数。
+## Group LLM 负责生成 CrowdVoice + fan_trigger_intent + group_state_delta。
 @export_range(1, 10, 1) var max_group_llm_per_tick: int = 2
+## 单个 tick 最多触发的 FanProfile LLM 调用数（含动态生成和行动）。
+## FanProfile 行动优先级高于 Group LLM，具体粉丝比群体氛围更影响直播体验。
 @export_range(1, 10, 1) var max_fan_profile_llm_per_tick: int = 3
+## 单个 tick 最多动态生成的 FanProfile 数。
+## 预算不足时用现有候选池凑数，不再生成新粉丝。
 @export_range(0, 5, 1) var max_dynamic_gen_per_tick: int = 1
+## 单个 tick 的 LLM 调用总上限。
+## 超过此上限的 Group 或 FanProfile 跳过本轮，不排队到下个 tick，避免累积雪崩。
 @export_range(1, 15, 1) var max_total_llm_per_tick: int = 5
 ```
 
@@ -517,16 +571,24 @@ extends Resource
 
 ```gdscript
 ## 直播生命周期配置，覆盖开播引导、正常运行和下播收尾。
+## 由 AudienceDirector 在开播时加载，控制观众进退场节奏和动态粉丝持久化。
 class_name StreamLifecycleConfig
 extends Resource
 
 @export_group("Warmup")
+## 开播引导阶段的 tick 数。引导期间观众逐步进场，CrowdVoice 频率较低。
 @export_range(1, 30, 1) var warmup_duration_ticks: int = 5
+## 每个 warmup tick 的进场人数。按 anchor_loyalty / core_fan_score 排序，核心粉丝优先进场。
 @export_range(1, 5, 1) var warmup_entry_rate: int = 2
+## 引导阶段的 CrowdVoice 基础频率系数，范围 0.0-1.0。
+## [code]1.0[/code] 为正常运行频率，[code]0.3[/code] 表示引导期氛围为正常的 30%。
 @export_range(0.0, 1.0, 0.01) var initial_atmosphere_level: float = 0.3
 
 @export_group("Teardown")
+## 动态 FanProfile 升级为 persistent 的 anchor_loyalty 阈值，范围 0.0-1.0。
+## 条件：memory_summary 非空 且 anchor_loyalty >= 此阈值。
 @export_range(0.0, 1.0, 0.01) var persistence_upgrade_threshold: float = 0.4
+## 动态 FanProfile 持久化存档路径。不写入 [code].tres[/code]（那是手工编辑的预制资源）。
 @export var dynamic_fan_archive_path: String = "user://fan_archive.json"
 ```
 
@@ -974,13 +1036,18 @@ FanProfileManager 替代 RankedViewerManager。新增在线状态管理、CoreFa
 ## FanProfile 生命周期管理器。
 ## 管理所有 FanProfileCharacter 实例，包括静态加载和动态生成。
 ## 负责在线状态聚合、CoreFan 评分和候选池选择。
+## 编辑器中通过 Inspector 暴露粉丝列表和创建按钮。
+@tool
 class_name FanProfileManager
 extends Node
 
 signal audience_result_ready(result: AudienceEventResult)
 
-## 静态 FanProfile 资源列表，由 Inspector 配置。
+## 静态粉丝档案列表。Inspector 中直接编辑，支持拖拽 .tres 或通过创建按钮新增。
 @export var fan_profiles: Array[FanProfileResource] = []
+
+## 编辑器按钮：创建模板粉丝档案。点击后生成默认 FanProfileResource 并保存为 .tres。
+@export_tool_button("Create Fan Profile", "Add") var _create_fan_action: Callable = _on_create_fan_profile
 
 ## 运行时实例
 var _characters: Dictionary = {}  # fan_id -> FanProfileCharacter
@@ -992,9 +1059,11 @@ var group_online_counts: Dictionary = {}  # group_id -> int
 var group_active_counts: Dictionary = {}  # group_id -> int
 
 
-## 加载静态 FanProfile 并创建运行时角色。
+## 加载 fan_profiles 数组中的所有资源并创建运行时角色。
 func load_profiles() -> void:
 	for profile in fan_profiles:
+		if profile == null or profile.fan_id.is_empty():
+			continue
 		var character := FanProfileCharacter.new()
 		character.load_from_resource(profile)
 		character.core_fan_scorer = _core_fan_scorer
@@ -1002,6 +1071,29 @@ func load_profiles() -> void:
 		character.audience_result_ready.connect(_on_character_result_ready)
 		add_child(character)
 	_recalculate_group_counts()
+
+
+## 编辑器回调：创建模板 FanProfileResource 并保存为 .tres 文件。
+func _on_create_fan_profile() -> void:
+	if not Engine.is_editor_hint():
+		return
+	var index := fan_profiles.size() + 1
+	var profile := FanProfileResource.new()
+	profile.fan_id = "fan_%03d" % index
+	profile.display_name = "新粉丝"
+	profile.primary_group_id = "dialogue_fans"
+	profile.persona_prompt = "一个普通的直播观众"
+	profile.speech_style = "随意、简短"
+	profile.relationship_to_anchor = "路人观众，刚开始看直播"
+	profile.profile_persistence = FanProfileResource.Persistence.PERSISTENT
+	# 保存为 .tres 文件
+	var save_path := "res://resources/audience/fans/fan_%03d.tres" % index
+	var err := ResourceSaver.save(profile, save_path)
+	if err == OK:
+		fan_profiles.append(profile)
+		print("FanProfileManager: 已创建 %s" % save_path)
+	else:
+		push_error("FanProfileManager: 保存失败 %s (error %d)" % [save_path, err])
 
 
 ## 提交事件到指定粉丝。
@@ -1158,16 +1250,31 @@ result.metadata["topic_shift"] = str(args.get("topic_shift", ""))
 **Files:**
 - Modify: `script/audience/groups/AudienceGroupManager.gd`
 
-新增 `get_group_online_count()` 和 `get_group_active_count()` 方法，接受 FanProfileManager 的聚合数据作为参数。这些方法用于周期调度路径中选择受影响的群体。
+保留 `@export var group_profiles` 导出数组模式，新增 `@export_tool_button` 创建按钮。新增 `get_groups_with_online_fans()` 聚合方法。
 
 ```gdscript
-## 获取指定群体的在线粉丝数量。
-func get_group_online_count(group_id: String, fan_manager: FanProfileManager) -> int:
-	return fan_manager.group_online_counts.get(group_id, 0)
+@tool
 
-## 获取指定群体的活跃粉丝数量。
-func get_group_active_count(group_id: String, fan_manager: FanProfileManager) -> int:
-	return fan_manager.group_active_counts.get(group_id, 0)
+## 编辑器按钮：创建模板群体档案。
+@export_tool_button("Create Group Profile", "Add") var _create_group_action: Callable = _on_create_group_profile
+
+## 编辑器回调：创建模板 AudienceGroupProfileResource 并保存为 .tres。
+func _on_create_group_profile() -> void:
+	if not Engine.is_editor_hint():
+		return
+	var group_id := "new_group_%d" % (group_profiles.size() + 1)
+	var profile := AudienceGroupProfileResource.new()
+	profile.group_id = group_id
+	profile.display_name = "新观众群体"
+	profile.group_identity_prompt = "一个观众群体的集体意识"
+	profile.crowd_voice_prompt = "刷屏、跟风、起哄"
+	var save_path := "res://resources/audience/groups/%s.tres" % group_id
+	var err := ResourceSaver.save(profile, save_path)
+	if err == OK:
+		group_profiles.append(profile)
+		print("AudienceGroupManager: 已创建 %s" % save_path)
+	else:
+		push_error("AudienceGroupManager: 保存失败 %s (error %d)" % [save_path, err])
 
 ## 获取有在线粉丝的群体 ID 列表。
 func get_groups_with_online_fans(fan_manager: FanProfileManager) -> Array[String]:
@@ -1178,8 +1285,9 @@ func get_groups_with_online_fans(fan_manager: FanProfileManager) -> Array[String
 	return result
 ```
 
-- [ ] **Step 1:** 在 AudienceGroupManager.gd 添加三个聚合方法
-- [ ] **Step 2:** Commit: `feat: add group online aggregation methods to AudienceGroupManager`
+- [ ] **Step 1:** 新增 `@tool`、`@export_tool_button` 和创建回调
+- [ ] **Step 2:** 新增 `get_groups_with_online_fans()` 方法
+- [ ] **Step 3:** Commit: `feat: add tool button and online aggregation to AudienceGroupManager`
 
 ---
 
@@ -1543,9 +1651,9 @@ func _calculate_buffer_weight(metadata: Dictionary) -> float:
 
 1. 榜上观众管理器节点重命名为粉丝管理器
 2. 脚本从 `RankedViewerManager` 改为 `FanProfileManager`
-3. 资源从 `ranked_viewer_profiles` 改为 `fan_profiles`
-4. 观众群体管理器的 group_profiles 更新为 7 个群体（移除 appearance.tres，新增 5 个）
-5. AudienceDirector 的 session_config 保持，后续更新 default_session.tres 即可
+3. 资源数组从 `ranked_viewer_profiles` 改为 `fan_profiles`
+4. 观众群体管理器的 `group_profiles` 更新为 7 个群体（移除 appearance.tres，新增 5 个）
+5. AudienceDirector 的 session_config 保持
 
 目标节点结构：
 
@@ -1555,8 +1663,10 @@ func _calculate_buffer_weight(metadata: Dictionary) -> float:
     ├── 观众群体管理器 (Node) [AudienceGroupManager]
     │   - group_profiles: [girlfriend_fans.tres, cp_fans.tres, gameplay.tres,
     │       dialogue.tres, meme_fans.tres, data_support_fans.tres, critical_fans.tres]
+    │   - Inspector 中可见 [Create Group Profile] 按钮
     └── 粉丝管理器 (Node) [FanProfileManager]
         - fan_profiles: [fan_001.tres]
+        - Inspector 中可见 [Create Fan Profile] 按钮
 ```
 
 - [ ] **Step 1:** MCP: rename 榜上观众管理器 → 粉丝管理器
