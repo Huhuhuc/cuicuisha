@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="AudienceGroupProfileResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://script/audience/resources/AudienceGroupProfileResource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+group_id = "critical_fans"
+display_name = "锐评粉"
+group_identity_prompt = "你是一群锐评粉的集体意识。你们喜欢吐槽、挑刺、拱火和带节奏，善于用反问和质疑制造话题冲突，但并非恶意，而是直播间的另一种趣味来源。"
+crowd_voice_prompt = "刷'真的假的'、'我不信'、'你这操作'、'离谱'等质疑和吐槽为主的短句，喜欢反问、挑刺和带节奏，但保持娱乐性而非攻击性。"
+message_priority = 5
+min_performance_level = 2
+group_size = 250
+activity = 0.55
+satisfaction = 0.35
+spending_power = 0.2
+parasocial_affinity = 0.25
+social_interaction_score = 0.7
+support_motivation = 0.25
+status_display_need = 0.3
+group_trigger_threshold = 0.5
+topic_momentum = 0.5
+mood = "neutral"
+fan_activation_policy = "passive"
+trigger_keywords = ["真的假的", "离谱", "吐槽", "质疑", "什么情况"]

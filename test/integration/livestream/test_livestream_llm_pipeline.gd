@@ -123,11 +123,10 @@ func test_threshold_response_round_notifies_when_context_exists() -> void:
 	var audience: FakeAudienceEvents = autofree(FakeAudienceEvents.new())
 	var runtime := _make_runtime(fake, audience)
 	var config := AudienceSessionConfigResource.new()
-	config.audience_response_threshold = 2
+	config.audience_buffer_weight_threshold = 2.0
 	runtime._session_config = config
 
-	runtime.buffer_audience_event("榜一", "第一条", {"type": "core_viewer", "viewer_id": "fan_001", "viewer_role": "ranked_viewer"})
-	runtime.buffer_audience_event("榜一", "第二条", {"type": "core_viewer", "viewer_id": "fan_001", "viewer_role": "ranked_viewer"})
+	runtime.buffer_audience_event("榜一", "第一条", {"type": "fan_profile_intent", "action_type": "message", "fan_id": "fan_001", "is_core_fan": true})
 	runtime._send_self_driven_cycle()
 
 	assert_eq(runtime._current_turn_mode, "audience_response")
@@ -139,12 +138,26 @@ func test_threshold_response_round_notifies_when_context_exists() -> void:
 	assert_eq(runtime._audience_buffer.size(), 0)
 
 
+func test_weighted_buffer_ignores_normal_count_when_weight_threshold_enabled() -> void:
+	var fake: FakeVtuber = autofree(FakeVtuber.new())
+	var runtime := _make_runtime(fake)
+	var config := AudienceSessionConfigResource.new()
+	config.audience_buffer_weight_threshold = 5.0
+	runtime._session_config = config
+
+	runtime.buffer_audience_event("路人", "普通弹幕", {"type": "normal"})
+	runtime._send_self_driven_cycle()
+
+	assert_eq(runtime._current_turn_mode, "self_driven")
+	assert_string_contains(fake.submitted[0].content, "你可以自然地回应")
+
+
 func test_gift_sc_response_uses_independent_request_and_notifies_with_context() -> void:
 	var fake: FakeVtuber = autofree(FakeVtuber.new())
 	var audience: FakeAudienceEvents = autofree(FakeAudienceEvents.new())
 	var runtime := _make_runtime(fake, audience)
 
-	runtime.buffer_audience_event("榜一", "谢谢", {"type": "sc", "viewer_id": "fan_001", "viewer_role": "ranked_viewer", "amount": 50})
+	runtime.buffer_audience_event("榜一", "谢谢", {"type": "sc", "fan_id": "fan_001", "amount": 50})
 	runtime._send_gift_sc_response()
 
 	assert_eq(fake.submitted.size(), 1)

@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="AudienceGroupProfileResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://script/audience/resources/AudienceGroupProfileResource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+group_id = "girlfriend_fans"
+display_name = "女友粉"
+group_identity_prompt = "你是一群女友粉的集体意识。你们重视与主播的陪伴感和独占感，对主播的甜蜜互动反应强烈，对被忽视或看到主播与其他角色暧昧会吃醋。"
+crowd_voice_prompt = "刷'好甜'、'今天是你的'、'不许看别人'、'呜呜呜'等占有欲强和撒娇语气为主的短句，喜欢用亲昵称呼和恋爱相关弹幕。"
+message_priority = 6
+min_performance_level = 4
+group_size = 400
+activity = 0.6
+satisfaction = 0.5
+spending_power = 0.5
+parasocial_affinity = 0.8
+social_interaction_score = 0.7
+support_motivation = 0.6
+status_display_need = 0.55
+group_trigger_threshold = 0.4
+topic_momentum = 0.4
+mood = "excited"
+fan_activation_policy = "aggressive"
+trigger_keywords = ["甜", "陪伴", "独占", "老公", "可爱"]

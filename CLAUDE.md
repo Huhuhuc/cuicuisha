@@ -38,8 +38,8 @@
 | 主播队列、完成后继续处理下一条 | `script/livestream/AnchorRuntime.gd`、`script/livestream/LiveStream.gd` |
 | LLM 请求、工具调用、队列问题 | `script/LLM/llm_connect.gd`、`script/LLM/llm_request.gd`、`script/LLM/llm_tool*.gd` |
 | 弹幕、礼物、SC、直播 UI | `script/livestream/LiveStream.gd`、`script/livestream/DanmakuLabel.gd`、`script/livestream/ScPanel.gd`、`script/livestream/GiftEffect.gd` |
-| 观众系统、群体分类、榜上观众 | `script/audience/AudienceDirector.gd`、`script/audience/groups/`、`script/audience/ranked_viewers/` |
-| 观众 Function Calling | `script/audience/tools/SubmitAudienceGroupReactionTool.gd`、`script/audience/tools/SubmitRankedViewerActionTool.gd` |
+| 观众系统、群体分类、核心粉丝 | `script/audience/AudienceDirector.gd`、`script/audience/groups/`、`script/audience/fans/` |
+| 观众 Function Calling | `script/audience/tools/SubmitAudienceGroupReactionTool.gd`、`script/audience/tools/SubmitFanProfileActionTool.gd` |
 | 资源字段与 Inspector 配置 | `script/*/resources/*.gd`、`resources/**/*.tres` |
 | 场景节点、Inspector 属性、运行日志 | Godot MCP Native 优先，必要时才 fallback 到 headless Godot。调用 `godot-interactive` skill |
 | GUT 测试与覆盖率 | `.gutconfig.json`、`test/unit/`、`test/integration/`、`tools/test_coverage.gd`。调用 `godot-gut-test` skill |
@@ -100,7 +100,7 @@ docs/reference/     # 外部参考资料与调研文档
 ├── 观众事件 (Node) [AudienceEventHub]  ← 汇总子源观众事件并通知主播回复
 │   └── 观众调度器 (Node) [AudienceDirector]  ← 观众系统调度入口
 │       ├── 观众群体管理器 (Node) [AudienceGroupManager]
-│       └── 榜上观众管理器 (Node) [RankedViewerManager]
+│       └── 粉丝管理器 (Node) [FanProfileManager]
 └── 主播运行时 (Node) [AnchorRuntime]  ← 自驱循环调度主播消息
 	└── 主播角色 (Node)  ← VtuberCharacter 引用，由 AnchorRuntime 解析赋值
 ```
@@ -189,10 +189,10 @@ Vtuber
 
 ```
 AudienceDirector tick / anchor_reply_completed / 外部事件
-  → AudienceGroupManager / RankedViewerManager
-  → AudienceGroupCharacter / RankedViewerCharacter
+  → AudienceGroupManager / FanProfileManager
+  → AudienceGroupCharacter / FanProfileCharacter
   → BaseAICharacter + LLMConnect
-  → submit_audience_group_reaction / submit_ranked_viewer_action
+  → submit_audience_group_reaction / submit_fan_profile_action
   → AudienceEventResult
   → AudienceDirector.publish_result()
   → AudienceEventHub.audience_event_received
@@ -202,10 +202,10 @@ AudienceDirector tick / anchor_reply_completed / 外部事件
 
 观众系统原则：
 
-- 群体观众和榜上观众都由 LLM 驱动，不使用纯随机文本替代。
+- 群体观众和 FanProfile 粉丝都由 LLM 驱动，不使用纯随机文本替代。
 - 群体观众复用 `BaseAICharacter`，每个 `AudienceGroupCharacter` 表示一类观众的群体意识。
-- 榜上观众复用 `BaseAICharacter`，每个 `RankedViewerCharacter` 有独立 persona、speech_style、relationship、memory_summary 和 wallet。
-- 榜上观众消费由 `RankedViewerWallet` 校准，LLM 只看语义预算标签，不直接拿内部预算数字。
+- FanProfile 粉丝复用 `BaseAICharacter`，每个 `FanProfileCharacter` 有独立 persona、speech_style、relationship、memory_summary、在线状态和 wallet。
+- FanProfile 粉丝消费由 `FanWallet` 校准，LLM 只看语义预算标签，不直接拿内部预算数字。
 - 观众模型选择使用 `AudienceModelSelector` 按 `performance_level` 选最低满足模型，不另造模型等级体系。
 
 ## 核心类
@@ -253,14 +253,14 @@ AudienceDirector tick / anchor_reply_completed / 外部事件
 | `AudienceEventResult` | `script/audience/events/AudienceEventResult.gd` | 观众 LLM 行动结果 |
 | `AudienceGroupManager` | `script/audience/groups/AudienceGroupManager.gd` | 加载群体 Profile，实例化/提交群体事件 |
 | `AudienceGroupCharacter` | `script/audience/groups/AudienceGroupCharacter.gd` | LLM 驱动的群体意识角色 |
-| `RankedViewerManager` | `script/audience/ranked_viewers/RankedViewerManager.gd` | 加载榜上观众 Profile，提交榜上观众事件 |
-| `RankedViewerCharacter` | `script/audience/ranked_viewers/RankedViewerCharacter.gd` | LLM 驱动的持久粉丝人格 |
-| `RankedViewerWallet` | `script/audience/ranked_viewers/RankedViewerWallet.gd` | 钱包、预算、消费触发、金额校准 |
-| `RankedViewerAction` | `script/audience/ranked_viewers/RankedViewerAction.gd` | 榜上观众行动意图 |
+| `FanProfileManager` | `script/audience/fans/FanProfileManager.gd` | 加载粉丝 Profile，管理在线状态、动态粉丝和 CoreFan 判定 |
+| `FanProfileCharacter` | `script/audience/fans/FanProfileCharacter.gd` | LLM 驱动的持久粉丝人格 |
+| `FanWallet` | `script/audience/fans/FanWallet.gd` | 钱包、预算、消费触发、金额校准 |
+| `FanAction` | `script/audience/fans/FanAction.gd` | 粉丝行动意图 |
 | `StreamSessionStats` | `script/audience/session/StreamSessionStats.gd` | 直播会话统计 |
 | `StreamStatsSnapshot` | `script/audience/session/StreamStatsSnapshot.gd` | 会话统计快照 |
 | `AudienceGroupProfileResource` | `script/audience/resources/AudienceGroupProfileResource.gd` | 群体观众配置 |
-| `RankedViewerProfileResource` | `script/audience/resources/RankedViewerProfileResource.gd` | 榜上观众配置 |
+| `FanProfileResource` | `script/audience/fans/FanProfileResource.gd` | 粉丝档案配置 |
 | `AudienceSessionConfigResource` | `script/audience/resources/AudienceSessionConfigResource.gd` | 会话触发窗口、主播触发策略、优先级 |
 
 ## LLM Function Calling 工具
@@ -272,7 +272,7 @@ AudienceDirector tick / anchor_reply_completed / 外部事件
 | `set_parameters` | `script/vtuber/tools/SetParametersTool.gd` | 微调 Live2D 参数（眼部、眉毛、嘴型、头部旋转） |
 | `speak` | `script/vtuber/tools/SpeakTool.gd` | 主播分段语段输出，LLM 一次响应中可多次调用 |
 | `submit_audience_group_reaction` | `script/audience/tools/SubmitAudienceGroupReactionTool.gd` | 群体观众提交弹幕/反应结果 |
-| `submit_ranked_viewer_action` | `script/audience/tools/SubmitRankedViewerActionTool.gd` | 榜上观众提交 message / sc / gift / follow 行动 |
+| `submit_fan_profile_action` | `script/audience/tools/SubmitFanProfileActionTool.gd` | 粉丝提交 message / sc / gift / follow 行动 |
 
 ## 直播事件与优先级
 
@@ -284,7 +284,7 @@ AudienceDirector tick / anchor_reply_completed / 外部事件
 | `sc` | 醒目留言，渲染 SC、弹幕 | 由 `metadata.anchor_trigger` / session config 决定 |
 | `gift` | 礼物事件，渲染礼物特效 | 由 `metadata.anchor_trigger` / session config 决定 |
 | `follow` | 关注事件 | 由 `metadata.anchor_trigger` / session config 决定 |
-| `core_viewer` | 榜上观众普通消息 | 由 `metadata.anchor_trigger` / session config 决定 |
+| `fan_profile_intent` | FanProfile 行动，按 `metadata.action_type` 渲染 message / sc / gift / follow | 由 `metadata.anchor_trigger` / session config 决定 |
 | `normal` | 普通弹幕 | 默认不触发，除非 metadata 指定 |
 
 主播队列由 `AnchorRuntime` 维护，优先级数值越大越先处理。当前配置中玩家输入通常为 30，SC 默认主播优先级来自 `AudienceSessionConfigResource.sc_anchor_priority`，礼物/关注/普通榜上观众消息由会话配置控制。
@@ -301,8 +301,8 @@ AudienceDirector tick / anchor_reply_completed / 外部事件
 | `resources/vtuber/default_vtuber_config.tres` | 主播角色设定、对话模型、控制模型、系统提示词 | 是 |
 | `resources/livestream/gifts/default_gift_catalog.tres` | 礼物目录 | 是 |
 | `resources/livestream/gifts/*.tres` | 单个礼物类型（heart/star/rocket/gift_box） | 是 |
-| `resources/audience/groups/*.tres` | 群体观众 Profile（appearance/dialogue/gameplay） | 是 |
-| `resources/audience/ranked_viewers/*.tres` | 榜上观众 Profile（持久人格、钱包配置） | 是 |
+| `resources/audience/groups/*.tres` | 群体观众 Profile（girlfriend_fans/cp_fans/gameplay_fans/dialogue_fans/meme_fans/data_support_fans/critical_fans） | 是 |
+| `resources/audience/fans/*.tres` | FanProfile 粉丝 Profile（持久人格、钱包配置） | 是 |
 | `resources/audience/session/default_session.tres` | 会话触发窗口、主播触发策略、经济参数 | 是 |
 
 当前模型配置：
@@ -380,7 +380,7 @@ MCP 使用规则：
 - **Live2D 资源**：模型文件在 `assets/model3/`，通过 `gd_cubism` GDExtension 加载。
 - **场景文件**：`.tscn` 结构复杂，优先使用 Godot MCP Native 操作和验证。
 - **MCP 优先**：场景、节点、运行、截图、调试输出优先走 Godot MCP Native；headless Godot 是 fallback 或批处理验证工具。
-- **编辑器 vs 运行时**：`BaseAICharacter`、`VtuberCharacter`、`AudienceGroupCharacter`、`RankedViewerCharacter` 使用 `@tool`，运行时逻辑需用 `Engine.is_editor_hint()` 保护。
+- **编辑器 vs 运行时**：`BaseAICharacter`、`VtuberCharacter`、`AudienceGroupCharacter`、`FanProfileCharacter` 使用 `@tool`，运行时逻辑需用 `Engine.is_editor_hint()` 保护。
 - **上下文压缩**：`BaseAICharacter.compress_history()` FIFO 删除较早消息，保留 system prompt，以模型硬限制和角色软限制中较小值为准。
 - **并发控制**：LLM 请求全局并发限制默认 3，溢出进入优先级队列。
 - **Function Calling**：观众与 Live2D 工具都复用 `LLMTool` / `LLMToolCall`，不要另起工具协议。

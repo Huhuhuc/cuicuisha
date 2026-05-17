@@ -12,8 +12,9 @@ signal audience_result_ready(result: AudienceEventResult)
 
 @export var group_id: String = ""
 @export var display_name: String = "观众群体"
-@export_multiline var persona_prompt: String = ""
-@export_multiline var preference_prompt: String = ""
+@export_multiline var group_identity_prompt: String = ""
+@export_multiline var crowd_voice_prompt: String = ""
+@export var fan_activation_policy: String = "normal"
 @export var message_priority: int = 5
 @export var tool_failure_backoff_seconds: float = 2.0
 
@@ -81,12 +82,14 @@ func _on_complete(full_text: String, finish_reason: String, usage: Dictionary) -
 	_pending_tool_result = null
 
 
-## 拼接 persona_prompt 与 preference_prompt，附加强制 Tool Call 指令和示例。
+## 拼接群体身份与群体声音提示词，附加强制 Tool Call 指令和示例。
 ## 删除条件：当系统提示词构建逻辑迁移到外部资源或配置驱动时。
 func _build_system_prompt() -> String:
-	return "%s\n%s\n你必须且只能调用 submit_audience_group_reaction 工具提交群体反应，禁止输出普通文本、解释或 markdown。sample_messages 必须包含 2-5 条非空短弹幕，每条像真实直播间观众发言，不要编号，不要写候选说明。\n你生成的弹幕必须与当前直播间状态一致。如果主播正在互动中，弹幕应反映围观、搭话、跟风等状态，而非与实际场景矛盾的内容。\n第一次调用工具时，在 speaker_name 字段为你自己起一个 2-4 字的观众网名（风格应与你的群体人格匹配）。之后每次调用都使用同一个名字。\n示例：{\"reaction_type\":\"chat\",\"mood\":\"positive\",\"activity\":\"normal\",\"sample_messages\":[\"哈哈哈\",\"太好笑了吧\",\"确实\"],\"representative_question\":\"\",\"reason\":\"被主播逗笑\"}" % [
-		persona_prompt,
-		preference_prompt,
+	return "%s\n%s\n粉丝唤醒策略：%s。passive 时少输出 fan_activation，normal 时在话题适合时唤醒已有粉丝，aggressive 时可以更主动输出 wake_existing 或 need_new_fan。\n你必须且只能调用 submit_audience_group_reaction 工具提交群体反应，禁止输出普通文本、解释或 markdown。sample_messages 必须包含 2-5 条非空短弹幕，每条像真实直播间观众发言，不要编号，不要写候选说明。普通 CrowdVoice 默认不触发主播直接回复，除非工具参数明确表达高价值互动。\n你生成的弹幕必须与当前直播间状态一致。如果主播正在互动中，弹幕应反映围观、搭话、跟风等状态，而非与实际场景矛盾的内容。\n第一次调用工具时，在 speaker_name 字段为你自己起一个 2-4 字的观众网名（风格应与你的群体人格匹配）。之后每次调用都使用同一个名字。\n示例：{\"reaction_type\":\"chat\",\"mood\":\"positive\",\"activity\":\"normal\",\"sample_messages\":[\"哈哈哈\",\"太好笑了吧\",\"确实\"],\"representative_question\":\"\",\"fan_activation\":{\"intent\":\"wake_existing\",\"target_affinity\":\"%s\",\"count\":1,\"reason\":\"话题适合具体粉丝接话\"},\"satisfaction_delta\":\"same\",\"topic_shift\":\"\",\"reason\":\"被主播逗笑\"}" % [
+		group_identity_prompt,
+		crowd_voice_prompt,
+		fan_activation_policy,
+		group_id,
 	]
 
 

@@ -51,13 +51,27 @@ func _init(display_name: String = "", group_id: String = "", on_result_ready: Ca
 				"type": "string",
 				"description": "生成该反应的内部原因。"
 			},
-			"speaker_name": {
-				"type": "string",
-				"description": "你作为观众的名字（2-4字网名）。首次调用时必须提供，后续可省略。"
+				"speaker_name": {
+					"type": "string",
+					"description": "你作为观众的名字（2-4字网名）。首次调用时必须提供，后续可省略。"
+				},
+				"fan_activation": {
+					"type": "object",
+					"additionalProperties": true,
+					"description": "建议唤醒或生成具体粉丝的意图，例如 intent、target_affinity、count、reason。"
+				},
+				"satisfaction_delta": {
+					"type": "string",
+					"enum": ["down", "flat", "up"],
+					"description": "本次群体反应对满意度的影响方向。"
+				},
+				"topic_shift": {
+					"type": "string",
+					"description": "群体希望带动的话题变化，没有则为空字符串。"
+				},
 			},
-		},
-		"required": ["reaction_type", "mood", "activity", "sample_messages", "representative_question", "reason"]
-	}
+			"required": ["reaction_type", "mood", "activity", "sample_messages", "representative_question", "reason"]
+		}
 
 
 func execute(args: Dictionary) -> String:
@@ -81,6 +95,9 @@ func execute(args: Dictionary) -> String:
 	var speaker_name := str(args.get("speaker_name", "")).strip_edges()
 	if not speaker_name.is_empty():
 		result.metadata["speaker_name"] = speaker_name
+	result.metadata["fan_activation"] = args.get("fan_activation", {})
+	result.metadata["satisfaction_delta"] = str(args.get("satisfaction_delta", "flat"))
+	result.metadata["topic_shift"] = str(args.get("topic_shift", ""))
 	if _on_result_ready.is_valid():
 		_on_result_ready.call(result)
 	return "观众群体反应已提交"

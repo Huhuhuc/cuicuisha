@@ -56,7 +56,22 @@ func _load_gift_catalog() -> void:
 ## 刷新顶部信息栏。
 ## 删除条件：当 UI 更新改为数据绑定自动刷新时。
 func _update_ui() -> void:
-	info_bar.text = "主播: 虚拟女孩 | 在线人数: 1234 | Token: 500 | 时长: 00:12:34"
+	info_bar.text = "主播: 虚拟女孩 | 在线人数: %d | Token: 500 | 时长: 00:12:34" % _get_online_viewer_count()
+
+
+## 获取当前观众调度器，用于读取直播间运行时状态。
+func _get_audience_director() -> AudienceDirector:
+	if audience_events == null:
+		return null
+	return audience_events.get_node_or_null("观众调度器") as AudienceDirector
+
+
+## 获取当前在线人数；调度器尚未初始化时保持 0。
+func _get_online_viewer_count() -> int:
+	var director := _get_audience_director()
+	if director == null or director.session_stats == null:
+		return 0
+	return director.session_stats.online_viewers
 
 
 ## 观众事件渲染入口。根据 metadata.type 分流到对应的 UI 呈现。
@@ -65,6 +80,7 @@ func _update_ui() -> void:
 ## [param metadata] 事件元数据，至少包含 type 字段。
 ## 删除条件：当事件分发改为 EventBus 模式时。
 func _on_audience_event_received(user: String, text: String, metadata: Dictionary) -> void:
+	_update_ui()
 	var event_type := str(metadata.get("type", "normal"))
 	match event_type:
 		"sc":
@@ -82,9 +98,8 @@ func _on_audience_event_received(user: String, text: String, metadata: Dictionar
 		"player":
 			_render_chat_line(user, text, Color.CYAN)
 			_spawn_danmaku(text, Color.CYAN)
-		"core_viewer":
-			_render_chat_line(user, text, Color(0.65, 0.95, 1.0))
-			_spawn_danmaku(text, Color(0.65, 0.95, 1.0))
+		"fan_profile_intent":
+			_render_fan_profile_intent(user, text, metadata)
 		_:
 			_render_chat_line(user, text, Color.WHITE)
 			_spawn_danmaku(text, Color.WHITE)
@@ -130,6 +145,8 @@ func _format_audience_transcript_line(user: String, text: String, metadata: Dict
 			content = "送出 %s x%d" % [gift_id, maxi(gift_amount, 1)]
 		"follow":
 			content = "关注了直播间"
+		"fan_profile_intent":
+			content = _format_fan_profile_transcript_content(content, metadata)
 	if content == "":
 		return ""
 	return _format_transcript_lines(speaker, content)
@@ -146,6 +163,24 @@ func _format_transcript_lines(speaker: String, content: String) -> String:
 		if line != "":
 			result.append("%s: %s" % [speaker, line])
 	return "\n".join(result)
+
+
+## 根据 FanProfile action_type 生成文字稿内容。
+func _format_fan_profile_transcript_content(content: String, metadata: Dictionary) -> String:
+	match str(metadata.get("action_type", "message")):
+		"sc":
+			var sc_amount := int(metadata.get("amount", metadata.get("amount_intent", 0)))
+			return "[SC %d] %s" % [sc_amount, content] if sc_amount > 0 else "[SC] %s" % content
+		"gift":
+			var gift_id := str(metadata.get("gift_id", content)).strip_edges()
+			if gift_id == "":
+				gift_id = "礼物"
+			var gift_amount := int(metadata.get("amount", metadata.get("count", 1)))
+			return "送出 %s x%d" % [gift_id, maxi(gift_amount, 1)]
+		"follow":
+			return "关注了直播间"
+		_:
+			return content
 
 
 ## 渲染右侧弹幕列表中的一行消息，并自动滚动到底部。
@@ -201,6 +236,28 @@ func _render_gift(user: String, gift_id: String) -> void:
 	var effect: GiftEffect = preload("res://scene/prefab/GiftEffect.tscn").instantiate()
 	barrage_overlay.add_child(effect)
 	effect.setup(gift.icon_path, gift.price, barrage_overlay.size)
+
+
+## 渲染 FanProfile 统一 metadata，并按 action_type 复用普通消息、SC、礼物和关注展示路径。
+func _render_fan_profile_intent(user: String, text: String, metadata: Dictionary) -> void:
+	var is_core_fan := bool(metadata.get("is_core_fan", false))
+	var base_color := Color(0.9, 0.8, 1.0) if is_core_fan else Color(0.65, 0.95, 1.0)
+	match str(metadata.get("action_type", "message")):
+		"sc":
+			_render_sc(user, text, int(metadata.get("amount", metadata.get("amount_intent", 0))))
+			_render_chat_line(user, text, Color(1.0, 0.85, 0.25))
+			_spawn_danmaku(text, Color(1.0, 0.85, 0.25))
+		"gift":
+			_render_gift(user, str(metadata.get("gift_id", text)))
+			if not text.strip_edges().is_empty():
+				_render_chat_line(user, text, Color(1.0, 0.5, 0.9))
+				_spawn_danmaku(text, Color(1.0, 0.5, 0.9))
+		"follow":
+			_render_chat_line(user, "关注了直播间", Color(0.55, 1.0, 0.75))
+			_spawn_danmaku("%s 关注了直播间" % user, Color(0.55, 1.0, 0.75))
+		_:
+			_render_chat_line(user, text, base_color)
+			_spawn_danmaku(text, base_color)
 
 
 ## 主播字幕更新回调。

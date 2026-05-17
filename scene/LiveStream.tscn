@@ -5,15 +5,19 @@
 [ext_resource type="PackedScene" uid="uid://cy5o8gh0v0yl6" path="res://scene/Vtuber.tscn" id="3_vtuber"]
 [ext_resource type="Script" uid="uid://hxtl2lxtlqwx" path="res://script/audience/AudienceDirector.gd" id="4_audience_director"]
 [ext_resource type="Script" uid="uid://b611jt3po5tu3" path="res://script/audience/groups/AudienceGroupManager.gd" id="5_group_manager"]
-[ext_resource type="Script" uid="uid://duysqbol44h7" path="res://script/audience/ranked_viewers/RankedViewerManager.gd" id="6_ranked_manager"]
+[ext_resource type="Script" path="res://script/audience/fans/FanProfileManager.gd" id="6_fan_manager"]
 [ext_resource type="Resource" path="res://resources/livestream/gifts/default_gift_catalog.tres" id="7_gift_catalog"]
 [ext_resource type="Script" uid="uid://ct41cudepfod7" path="res://script/audience/resources/AudienceGroupProfileResource.gd" id="8_h701e"]
 [ext_resource type="Resource" path="res://resources/audience/session/default_session.tres" id="8_session_config"]
-[ext_resource type="Resource" path="res://resources/audience/groups/appearance.tres" id="9_group_appearance"]
 [ext_resource type="Resource" path="res://resources/audience/groups/dialogue.tres" id="10_group_dialogue"]
 [ext_resource type="Resource" path="res://resources/audience/groups/gameplay.tres" id="11_group_gameplay"]
-[ext_resource type="Resource" path="res://resources/audience/ranked_viewers/fan_001.tres" id="12_fan_001"]
-[ext_resource type="Script" uid="uid://bsp480855fr71" path="res://script/audience/resources/RankedViewerProfileResource.gd" id="13_jvyfg"]
+[ext_resource type="Resource" path="res://resources/audience/groups/girlfriend_fans.tres" id="17_group_girlfriend"]
+[ext_resource type="Resource" path="res://resources/audience/groups/cp_fans.tres" id="18_group_cp"]
+[ext_resource type="Resource" path="res://resources/audience/groups/meme_fans.tres" id="19_group_meme"]
+[ext_resource type="Resource" path="res://resources/audience/groups/data_support_fans.tres" id="20_group_data"]
+[ext_resource type="Resource" path="res://resources/audience/groups/critical_fans.tres" id="21_group_critical"]
+[ext_resource type="Resource" path="res://resources/audience/fans/fan_001.tres" id="12_fan_001"]
+[ext_resource type="Script" path="res://script/audience/fans/FanProfileResource.gd" id="13_fan_profile_resource"]
 [ext_resource type="Script" uid="uid://b8n4osp6ohldc" path="res://script/vtuber/VtuberCharacter.gd" id="14_vtuber_character"]
 [ext_resource type="Script" uid="uid://qhm4df1t0q45" path="res://script/livestream/AnchorRuntime.gd" id="15_wxddn"]
 [ext_resource type="Resource" path="res://resources/vtuber/default_vtuber_config.tres" id="16_vtuber_config"]
@@ -186,12 +190,12 @@ session_config = ExtResource("8_session_config")
 [node name="观众群体管理器" type="Node" parent="观众事件/观众调度器" unique_id=1004094015]
 unique_name_in_owner = true
 script = ExtResource("5_group_manager")
-group_profiles = Array[ExtResource("8_h701e")]([ExtResource("9_group_appearance"), ExtResource("10_group_dialogue"), ExtResource("11_group_gameplay")])
+group_profiles = Array[ExtResource("8_h701e")]([ExtResource("10_group_dialogue"), ExtResource("11_group_gameplay"), ExtResource("17_group_girlfriend"), ExtResource("18_group_cp"), ExtResource("19_group_meme"), ExtResource("20_group_data"), ExtResource("21_group_critical")])
 
-[node name="榜上观众管理器" type="Node" parent="观众事件/观众调度器" unique_id=1004094016]
+[node name="粉丝管理器" type="Node" parent="观众事件/观众调度器" unique_id=1004094016]
 unique_name_in_owner = true
-script = ExtResource("6_ranked_manager")
-ranked_viewer_profiles = Array[ExtResource("13_jvyfg")]([ExtResource("12_fan_001")])
+script = ExtResource("6_fan_manager")
+fan_profiles = Array[ExtResource("13_fan_profile_resource")]([ExtResource("12_fan_001")])
 
 [node name="主播运行时" type="Node" parent="." unique_id=1524052507]
 unique_name_in_owner = true

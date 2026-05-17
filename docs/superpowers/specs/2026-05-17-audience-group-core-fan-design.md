@@ -133,7 +133,7 @@ group_active_count    该群体当前 active 状态 FanProfile 数
 对编排流程的影响：
 
 - 触发候选池只从 `online_status != offline` 的 FanProfile 中选取。
-- `lurking` 状态的 FanProfile 可被 Group LLM 的 `fan_trigger_intent` 唤醒为 `active`。
+- `lurking` 状态的 FanProfile 可被 Group LLM 的 `fan_activation` 唤醒为 `active`。
 - `active` 状态的 FanProfile 一段时间无互动后退回 `lurking`。
 - `recent_activity` 字段与在线状态关联：`offline` 时衰减更快。
 
@@ -233,7 +233,7 @@ profile_persistence:
 动态生成流程：
 
 ```text
-Group LLM 输出 fan_trigger_intent
+Group LLM 输出 fan_activation
   -> FanProfileManager 检查候选池
   -> 候选不足 -> 请求 LLM 生成新 FanProfile
   -> LLM 输出 display_name / persona / speech_style / group_affinities
@@ -371,7 +371,7 @@ tick
   -> 选择受影响 AudienceGroupProfile（只看有在线观众的群体，受 LLM 调用预算限制）
   -> Group LLM 生成:
      - CrowdVoice（生成后立即发布到直播间，不等 FanProfile）
-     - fan_trigger_intent（只触发 online_status != offline 的 FanProfile）
+     - fan_activation（只触发 online_status != offline 的 FanProfile）
      - group_state_delta
   -> 从 active FanProfile 中选择候选（受 LLM 调用预算限制）
   -> 候选不足且动态生成预算有剩余时，触发动态 FanProfile 生成
@@ -412,7 +412,7 @@ presentation_completed
 
 | 调用类型 | 说明 | 所属路径 |
 |---------|------|---------|
-| Group LLM | 生成 CrowdVoice + fan_trigger_intent + group_state_delta | 周期调度 |
+| Group LLM | 生成 CrowdVoice + fan_activation + group_state_delta | 周期调度 |
 | FanProfile 动态生成 | LLM 生成新粉丝人设 | 周期调度 |
 | FanProfile 行动 | LLM 决定具体粉丝行动 | 周期调度 |
 | 事件驱动 FanProfile | 外部事件触发的 FanProfile 行动 | 事件驱动 |

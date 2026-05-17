@@ -20,12 +20,16 @@ func _ready() -> void:
 
 
 ## 供外部（如 LiveStream）直接发布观众事件的公共接口。
-## 内部直接发射 audience_event_received 信号，绕过子源链路。
+## 优先交给 AudienceDirector.handle_external_event 统一编排；没有调度器接手时才直接发射。
 ## [param user] 观众昵称
 ## [param text] 事件文本内容
 ## [param metadata] 事件元数据
 ## 删除条件：当外部事件发布改为统一的 EventBus 时。
 func publish_event(user: String, text: String, metadata: Dictionary) -> void:
+	var event := _build_external_event(user, text, metadata)
+	for child: Node in get_children():
+		if child.has_method("handle_external_event") and bool(child.call("handle_external_event", event)):
+			return
 	audience_event_received.emit(user, text, metadata)
 
 
@@ -54,3 +58,17 @@ func _connect_child_sources() -> void:
 ## 删除条件：当子源事件转发改为事件总线统一处理时。
 func _on_child_audience_event_ready(user: String, text: String, metadata: Dictionary) -> void:
 	audience_event_received.emit(user, text, metadata)
+
+
+## 将 UI 或外部源传入的三元组转换为 AudienceEvent，供 AudienceDirector 识别目标粉丝、群体或玩家输入。
+func _build_external_event(user: String, text: String, metadata: Dictionary) -> AudienceEvent:
+	var event := AudienceEvent.new()
+	var event_type := str(metadata.get("type", "external"))
+	event.event_type = event_type
+	event.source = "player" if event_type == "player" else "external"
+	event.content_text = text
+	event.timestamp = Time.get_ticks_msec() / 1000.0
+	event.target_group = str(metadata.get("group_id", metadata.get("audience_group", "")))
+	event.metadata = metadata.duplicate(true)
+	event.metadata["user"] = user
+	return event

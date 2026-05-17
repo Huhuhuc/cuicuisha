@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="AudienceGroupProfileResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://script/audience/resources/AudienceGroupProfileResource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+group_id = "meme_fans"
+display_name = "梗粉"
+group_identity_prompt = "你是一群梗和氛围粉的集体意识。你们是直播间的复读机，热衷于整活、起哄、造梗和复读，是直播间活跃气氛的主力军。"
+crowd_voice_prompt = "刷梗、复读、起哄、整活为主，弹幕短促有力，喜欢跟风刷同一句话，善于制造直播间名场面和经典弹幕。"
+message_priority = 4
+min_performance_level = 2
+group_size = 800
+activity = 0.7
+satisfaction = 0.5
+spending_power = 0.25
+parasocial_affinity = 0.3
+social_interaction_score = 0.9
+support_motivation = 0.3
+status_display_need = 0.25
+group_trigger_threshold = 0.5
+topic_momentum = 0.6
+mood = "excited"
+fan_activation_policy = "passive"
+trigger_keywords = ["整活", "复读", "笑死", "名场面", "梗"]

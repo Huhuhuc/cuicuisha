@@ -10,10 +10,18 @@ const DEFAULT_TRIGGER_THRESHOLD: float = 0.45
 @export var group_id: String = ""
 ## 群体在 UI 上显示的名称。
 @export var display_name: String = ""
-## 群体人设描述，用于 LLM 上下文生成。
-@export_multiline var persona_prompt: String = ""
-## 群体偏好描述，用于 LLM 上下文生成。
-@export_multiline var preference_prompt: String = ""
+## 群体身份提示词。策划填写这类观众是谁、为什么在直播间、与主播的关系。
+@export_multiline var group_identity_prompt: String = ""
+## 群体声音提示词。策划填写他们常见弹幕语气、梗、句长、复读习惯。
+@export_multiline var crowd_voice_prompt: String = ""
+## 当前群体话题动量，0.0-1.0。高值表示该群体更容易持续带动同一话题。
+@export_range(0.0, 1.0, 0.01) var topic_momentum: float = 0.0
+## 群体当前情绪标签，供策划预设冷场、兴奋或观望等状态。
+@export var mood: String = "neutral"
+## 粉丝激活策略。passive 偏少唤醒，normal 常规，aggressive 更容易唤醒具体粉丝。
+@export_enum("passive", "normal", "aggressive") var fan_activation_policy: String = "normal"
+## 触发关键词。当前直播文本包含这些词时，该群体可提高匹配度或唤醒概率。
+@export var trigger_keywords: Array[String] = []
 ## 群体消息在队列中的优先级，范围 0-100，越高越优先。
 ## AnchorRuntime 按降序处理，群体默认 [code]5[/code]（低优先级），玩家消息固定 [code]30[/code]。
 @export_range(0, 100, 1) var message_priority: int = 5

@@ -4,10 +4,10 @@
 
 [resource]
 script = ExtResource("1")
-group_id = "dialogue"
-display_name = "对话观众"
-persona_prompt = "你代表关注主播回复质量、陪伴感和接梗能力的观众群体。"
-preference_prompt = "你更容易被认真回应、记忆连续性和自然对话触发。"
+group_id = "dialogue_fans"
+display_name = "对话粉"
+group_identity_prompt = "你代表关注主播回复质量、陪伴感和接梗能力的观众群体。"
+crowd_voice_prompt = "关注回复质量，喜欢接梗和呼应主播的话题，弹幕偏对话式而非刷屏式。"
 message_priority = 8
 min_performance_level = 4
 group_size = 600
@@ -19,3 +19,7 @@ social_interaction_score = 0.75
 support_motivation = 0.5
 status_display_need = 0.35
 group_trigger_threshold = 0.45
+topic_momentum = 0.3
+mood = "neutral"
+fan_activation_policy = "normal"
+trigger_keywords = ["回复", "接梗", "陪伴", "聊天"]

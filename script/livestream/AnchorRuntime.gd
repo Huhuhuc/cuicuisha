@@ -24,9 +24,11 @@ var _anchor_busy: bool = false
 ## FIFO 上限 50 条，超出时丢弃最老的消息。
 ## 删除条件：当弹幕缓冲改为独立 Buffer 类时。
 var _audience_buffer: Array[Dictionary] = []
+var _audience_buffer_weight: float = 0.0
 
 ## 弹幕缓冲区最大容量。
 const MAX_AUDIENCE_BUFFER_SIZE: int = 50
+const DEFAULT_AUDIENCE_BUFFER_WEIGHT_THRESHOLD: float = 5.0
 
 ## 礼物/SC/关注队列，触发独立谢礼物 LLM 请求。
 ## 在自驱批次之间串行处理。
@@ -61,7 +63,7 @@ var _system_message_queue: Array[Dictionary] = []
 ## 删除条件：当调度器改为显式状态机时。
 var _current_turn_mode: String = ""
 
-## 当前轮次绑定的观众上下文，仅能提取 viewer_id / audience_group 时才可用于回流。
+## 当前轮次绑定的观众上下文，仅能提取 fan_id / audience_group 时才可用于回流。
 ## 删除条件：当主播回复回流改为显式事件对象时。
 var _current_turn_context: Dictionary = {}
 
@@ -166,12 +168,16 @@ func buffer_audience_event(user: String, text: String, metadata: Dictionary) -> 
 			})
 		_:
 			if _audience_buffer.size() >= MAX_AUDIENCE_BUFFER_SIZE:
-				_audience_buffer.pop_front()
+				var removed: Dictionary = _audience_buffer.pop_front()
+				_audience_buffer_weight = maxf(_audience_buffer_weight - float(removed.get("weight", 1.0)), 0.0)
+			var weight := _calculate_audience_event_weight(metadata)
 			_audience_buffer.append({
 				"user": user,
 				"text": text,
 				"metadata": metadata.duplicate(true),
+				"weight": weight,
 			})
+			_audience_buffer_weight += weight
 
 
 ## 启动初始自驱消息。
@@ -250,12 +256,12 @@ func _prepare_anchor_reply_context() -> bool:
 ## 删除条件：当主播回复回流改为显式事件对象时。
 func _extract_anchor_context(context: Dictionary) -> Dictionary:
 	var metadata: Dictionary = context.get("metadata", {})
-	if metadata.has("viewer_id") or metadata.has("audience_group"):
+	if metadata.has("fan_id") or metadata.has("audience_group"):
 		return _normalize_anchor_context(metadata)
 	var events: Array = context.get("events", [])
 	for item: Dictionary in events:
 		var event_metadata: Dictionary = item.get("metadata", {})
-		if event_metadata.has("viewer_id") or event_metadata.has("audience_group"):
+		if event_metadata.has("fan_id") or event_metadata.has("audience_group"):
 			return _normalize_anchor_context(event_metadata)
 	return {}
 
@@ -263,14 +269,13 @@ func _extract_anchor_context(context: Dictionary) -> Dictionary:
 ## 标准化观众回流上下文字段，空上下文返回空字典。
 ## 删除条件：当主播回复回流改为显式事件对象时。
 func _normalize_anchor_context(metadata: Dictionary) -> Dictionary:
-	var viewer_id := str(metadata.get("viewer_id", ""))
+	var fan_id := str(metadata.get("fan_id", ""))
 	var audience_group := str(metadata.get("audience_group", ""))
-	if viewer_id == "" and audience_group == "":
+	if fan_id == "" and audience_group == "":
 		return {}
 	return {
-		"viewer_id": viewer_id,
+		"fan_id": fan_id,
 		"audience_group": audience_group,
-		"viewer_role": str(metadata.get("viewer_role", "")),
 	}
 
 
@@ -348,10 +353,13 @@ func _build_self_driven_message(snapshot: Array[Dictionary], require_response: b
 func _should_require_response(snapshot: Array[Dictionary]) -> bool:
 	if snapshot.is_empty():
 		return false
-	var threshold := 5
+	var weighted_threshold := DEFAULT_AUDIENCE_BUFFER_WEIGHT_THRESHOLD
 	if _session_config != null:
-		threshold = _session_config.audience_response_threshold
-	return snapshot.size() >= threshold
+		weighted_threshold = _session_config.audience_buffer_weight_threshold
+	var snapshot_weight := 0.0
+	for event: Dictionary in snapshot:
+		snapshot_weight += float(event.get("weight", 1.0))
+	return snapshot_weight >= weighted_threshold
 
 
 ## 将本轮快照中的消息从缓冲区移除。
@@ -360,8 +368,25 @@ func _flush_snapshot_from_buffer() -> void:
 	for snapshot_event: Dictionary in _buffer_snapshot:
 		var idx := _audience_buffer.find(snapshot_event)
 		if idx >= 0:
+			_audience_buffer_weight = maxf(_audience_buffer_weight - float(snapshot_event.get("weight", 1.0)), 0.0)
 			_audience_buffer.remove_at(idx)
 	_buffer_snapshot.clear()
+
+
+func _calculate_audience_event_weight(metadata: Dictionary) -> float:
+	var event_type := str(metadata.get("type", "normal"))
+	if event_type == "normal" or bool(metadata.get("atmosphere", false)):
+		return 0.0
+	match event_type:
+		"fan_profile_intent":
+			var action_type := str(metadata.get("action_type", "message"))
+			if bool(metadata.get("is_core_fan", false)):
+				return 3.0 if action_type == "sc" or action_type == "gift" else 2.0
+			return 1.0
+		"player":
+			return 3.0
+		_:
+			return 1.0
 
 
 ## 主播请求错误回调：恢复忙碌状态，并带退避地恢复调度。
