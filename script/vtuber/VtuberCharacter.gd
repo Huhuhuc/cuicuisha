@@ -14,7 +14,7 @@ const SpeakToolScript := preload("res://script/vtuber/tools/SpeakTool.gd")
 
 @export var fake_stream_enabled: bool = true
 @export_range(1.0, 80.0, 1.0)
-var fake_stream_chars_per_second: float = 20.0
+var fake_stream_chars_per_second: float = 10.0
 @export_range(0.0, 1.0, 0.01)
 var fake_stream_punctuation_pause: float = 0.18
 
@@ -118,7 +118,7 @@ func submit_chat_message(new_text: String, priority: int = 0) -> void:
 ## 返回追加工具使用说明后的 user message。
 ## 删除条件：当 Provider 能可靠支持 tool_choice=required 时。
 func _build_speak_prompt_message(content: String) -> String:
-	return "%s\n\n[系统工具使用要求]\n你必须且只能调用 speak 工具输出 2-4 段直播语段，每段调用一次。\n不要输出普通文本、解释、编号、markdown 或括号动作描写。\n如果需要继续话题或回应观众，也必须放在 speak 工具的 text 参数中。" % content
+	return "%s\n\n[系统工具使用要求]\n你必须且只能调用 speak 工具输出 2-4 段直播语段，每段 1-2 句话，每段调用一次。\n不要输出普通文本、解释、编号、markdown 或括号动作描写。\n如果需要继续话题或回应观众，也必须放在 speak 工具的 text 参数中。" % content
 
 
 ## 提交谢礼物/SC 独立请求。
@@ -248,6 +248,7 @@ func _on_complete(full_text: String, _finish_reason: String, usage: Dictionary) 
 		for i: int in range(start_idx, end_idx):
 			recent.append(history[i])
 		_live2d_controller.analyze_and_apply(all_text, system_prompt, recent, _on_control_complete)
+	_expand_queue_to_sentences()
 	_display_next_speech()
 
 
@@ -316,6 +317,48 @@ func _fake_stream_text(text: String) -> void:
 		await get_tree().create_timer(delay).timeout
 	await get_tree().create_timer(0.3).timeout
 	_display_next_speech()
+
+
+## 将 _speech_queue 中的每段文本展开为句子级别。
+## 拆分后 _speech_queue 中每个元素为单句，假流式逐句显示。
+## 删除条件：当字幕节奏由配置表或语音时间轴驱动时。
+func _expand_queue_to_sentences() -> void:
+	var expanded: Array[String] = []
+	for segment: String in _speech_queue:
+		var sentences := _split_into_sentences(segment)
+		if sentences.is_empty():
+			continue
+		expanded.append_array(sentences)
+	_speech_queue = expanded
+
+
+## 将文本按句末标点拆分为单句数组，保留标点。
+## 连续标点不产生空段，无句末标点的末尾文本作为最后一段。
+## [param text] 待拆分的语段文本。
+## 返回句子数组。
+## 删除条件：当字幕节奏由配置表或语音时间轴驱动时。
+func _split_into_sentences(text: String) -> Array[String]:
+	var sentences: Array[String] = []
+	var current: String = ""
+	for ch in text:
+		current += ch
+		if _is_sentence_end(ch):
+			var trimmed := current.strip_edges()
+			if trimmed != "":
+				sentences.append(trimmed)
+			current = ""
+	var remaining := current.strip_edges()
+	if remaining != "":
+		sentences.append(remaining)
+	return sentences
+
+
+## 判断字符是否为句末标点。
+## [param ch] 单个字符。
+## 返回 true 表示该字符结束一个句子。
+## 删除条件：当拆分逻辑由配置表驱动时。
+func _is_sentence_end(ch: String) -> bool:
+	return ["。", "！", "？", "!", "?"].has(ch)
 
 
 ## 汇总本轮所有 speak() 语段。
