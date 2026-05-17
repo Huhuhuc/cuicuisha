@@ -74,24 +74,36 @@ docs/reference/     # 外部参考资料与调研文档
 
 ### `scene/LiveStream.tscn`
 
-根节点为 `直播间`，脚本是 `script/livestream/LiveStream.gd`。主要节点：
+根节点 `直播间`（Control），脚本 `script/livestream/LiveStream.gd`。
 
-| 节点 | 类型 | 职责 |
-|------|------|------|
-| `背景` | ColorRect | 直播间背景色 |
-| `主布局/左侧面板/主播信息栏` | Label | 主播标题 |
-| `主布局/左侧面板/直播画面/虚拟主播` | — | 实例化 `scene/Vtuber.tscn`，负责主播角色和 Live2D |
-| `主布局/左侧面板/直播画面/字幕区` | Label | 主播字幕显示，由 `VtuberCharacter` / `AnchorRuntime` 转发更新 |
-| `主布局/右侧面板/醒目留言区` | VBoxContainer | SC 面板容器，动态实例化 `scene/prefab/ScPanel.tscn` |
-| `主布局/右侧面板/弹幕滚动区/弹幕列表` | ScrollContainer > VBoxContainer | 普通弹幕列表 |
-| `主布局/右侧面板/输入区/{输入框,发送按钮,送礼按钮}` | HBoxContainer | 本地玩家输入与礼物触发 |
-| `弹幕飘屏层` | Control | 飘屏弹幕和礼物特效父节点 |
-| `观众事件` | Node | `AudienceEventHub`，汇总子源观众事件并通知主播回复 |
-| `观众事件/观众调度器` | Node | `AudienceDirector`，观众系统调度入口 |
-| `观众事件/观众调度器/观众群体管理器` | Node | `AudienceGroupManager` |
-| `观众事件/观众调度器/榜上观众管理器` | Node | `RankedViewerManager` |
-| `主播运行时` | Node | `AnchorRuntime`，自驱循环调度主播消息 |
-| `主播运行时/主播角色` | Node | `VtuberCharacter` 引用，由 AnchorRuntime 解析赋值 |
+```
+直播间 (Control)
+├── 背景 (ColorRect)
+├── 主布局 (HBoxContainer)
+│   ├── 左侧面板 (VBoxContainer)
+│   │   ├── 主播信息栏 (Label)
+│   │   └── 直播画面 (Control)
+│   │       ├── 虚拟主播  ← 实例化 scene/Vtuber.tscn，主播角色和 Live2D
+│   │       └── 字幕区 (Label)  ← VtuberCharacter / AnchorRuntime 转发更新
+│   └── 右侧面板 (VBoxContainer)
+│       ├── 醒目留言标题 (Label)
+│       ├── 醒目留言区 (VBoxContainer)  ← 动态实例化 scene/prefab/ScPanel.tscn
+│       ├── 分隔线 (HSeparator)
+│       ├── 弹幕标题 (Label)
+│       ├── 弹幕滚动区 (ScrollContainer)
+│       │   └── 弹幕列表 (VBoxContainer)
+│       └── 输入区 (HBoxContainer)
+│           ├── 输入框
+│           ├── 发送按钮
+│           └── 送礼按钮
+├── 弹幕飘屏层 (Control)  ← 飘屏弹幕和礼物特效父节点，动态实例化 scene/prefab/GiftEffect.tscn
+├── 观众事件 (Node) [AudienceEventHub]  ← 汇总子源观众事件并通知主播回复
+│   └── 观众调度器 (Node) [AudienceDirector]  ← 观众系统调度入口
+│       ├── 观众群体管理器 (Node) [AudienceGroupManager]
+│       └── 榜上观众管理器 (Node) [RankedViewerManager]
+└── 主播运行时 (Node) [AnchorRuntime]  ← 自驱循环调度主播消息
+	└── 主播角色 (Node)  ← VtuberCharacter 引用，由 AnchorRuntime 解析赋值
+```
 
 ### `scene/prefab/GiftEffect.tscn`
 
@@ -99,17 +111,26 @@ docs/reference/     # 外部参考资料与调研文档
 
 ### `scene/prefab/ScPanel.tscn`
 
-根节点 `ScPanel`（PanelContainer），脚本 `script/livestream/ScPanel.gd`。内部结构：
+根节点 `ScPanel`（PanelContainer），脚本 `script/livestream/ScPanel.gd`。
 
-- `VBoxContainer/NameLabel`（`%NameLabel`）：发送者名称
-- `VBoxContainer/ContentLabel`（`%ContentLabel`）：SC 正文
+```
+ScPanel (PanelContainer)
+└── VBoxContainer
+	├── NameLabel (%NameLabel)  ← 发送者名称
+	└── ContentLabel (%ContentLabel)  ← SC 正文
+```
 
 ### `scene/Vtuber.tscn`
 
-根节点 `Vtuber` 使用 `script/vtuber/VtuberCharacter.gd`。内部包含 `GDCubismUserModel`，并挂载：
+根节点 `Vtuber` 使用 `script/vtuber/VtuberCharacter.gd`。
 
-- `GDCubismEffectBreath`
-- `GDCubismEffectEyeBlink`
+```
+Vtuber
+└── GDCubismUserModel
+	├── GDCubismEffectBreath
+	├── GDCubismEffectEyeBlink
+	└── Live2dController (script/vtuber/Live2DController.gd)
+```
 - `Live2dController` → `script/vtuber/Live2DController.gd`
 
 场景和节点编辑优先使用 Godot MCP Native。`.tscn` 手工编辑只作为 MCP 缺失或无法完成时的 fallback，并需要说明原因。
