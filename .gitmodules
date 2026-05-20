@@ -1,0 +1,4 @@
+[submodule "docs/cuicuisha_asset"]
+	path = docs/cuicuisha_asset
+	url = https://github.com/lagdads/cuicuisha_asset.git
+	branch = main
